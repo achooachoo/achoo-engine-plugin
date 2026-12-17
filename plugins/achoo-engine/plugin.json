@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "achoo-engine",
-  "version": "1.0.0",
-  "description": "连接受邀成员账号，从文字或图片生成视频。制作前核对方案和用量，完成后将成片保存到本机。",
+  "version": "1.1.0",
+  "description": "用文字或图片制作视频。本人点卡确认方案与点数，完成后将成片保存到本机。",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Achoo Engine",
-        "shortDescription": "在对话中用文字或图片生成视频，首次连接由受邀成员本人确认。",
+        "shortDescription": "由本人在网页上选档和确认点数，用文字或图片制作视频并取回成片。",
         "brandColor": "#FFC72C",
         "composerIcon": "./skills/achoo-engine/assets/icon.png",
         "logo": "./skills/achoo-engine/assets/icon.png"

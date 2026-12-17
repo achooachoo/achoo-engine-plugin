@@ -1,7 +1,7 @@
 {
   "name": "achoo-engine",
-  "version": "1.0.0",
-  "description": "连接受邀成员账号，从文字或图片生成视频。制作前核对方案和用量，完成后将成片保存到本机。",
+  "version": "1.1.0",
+  "description": "用文字或图片制作视频。本人点卡确认方案与点数，完成后将成片保存到本机。",
   "mcpServers": {
     "achoo": {
       "type": "stdio",

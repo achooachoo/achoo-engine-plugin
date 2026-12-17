@@ -7,7 +7,8 @@ const aliases=new Map([['Codex','codex'],['Codex CLI','codex-cli'],['Claude Desk
   ['Claude Code','claude-code'],['Cursor','cursor'],['OpenClaw','openclaw'],['Hermes','hermes'],
   ['CodeBuddy','codebuddy'],['WorkBuddy','workbuddy'],['Gemini CLI','gemini-cli'],['OpenCode','opencode']])
 const versions=['2025-11-25','2025-06-18','2025-03-26','2024-11-05']
-const instructions='用户明确要求连接时才调用 achoo_connect。账号登录和同号确认由用户本人完成，勿代点允许或索取任何凭据。连接后请刷新工具。制作前展示方案、规格、用图和费用，等用户明确确认。失败时查询原单，不要自动重发。'
+const card='仅在 needs_confirmation 时将原单 orderId 与返回的 approvalUrl 逐字核对，仅接受 https://engine.achooachoo.ai/portal/#review=<UUID>，UUID 必须是当前订单号。核对通过才向本人展示 [核对并确认制作](approvalUrl)，目标用原始返回值。由本人在网页确认卡上主动点击，文字同意无效。勿代点、不调用 achoo_confirm。缺失、错单或断连只查原单，不补发。'
+const instructions='用户明确要求连接时才调用 achoo_connect。登录与核号由本人完成，勿代操作或索取凭据。连接后刷新工具。展示方案、用图、规格、点数与期限。'+card+'已确认后持续查看原单，分配显卡时不报排队位置。完成后再取件。'
 const states={
   unknown:'无法确认此宿主。请核对启动参数。未登记宿主可以显式选择 generic。',
   unreleased:'本地模板未发行，无法连接或生成视频。',
@@ -147,7 +148,7 @@ async function serve(selected,{access,platform,input,output}){
       runtime=select(selected,params.clientInfo.name)
       version=versions.includes(params.protocolVersion)?params.protocolVersion:versions[0]
       return reply(id,{protocolVersion:version,capabilities:{tools:{listChanged:true}},
-        serverInfo:{name:'achoo-engine',version:'1.0.0'},instructions})
+        serverInfo:{name:'achoo-engine',version:'1.1.0'},instructions})
     }
     if(!version)return error(id,-32002,'Not initialized')
     if(!['tools/list','tools/call'].includes(method))return error(id,-32601,'Method not found')
@@ -179,6 +180,12 @@ async function serve(selected,{access,platform,input,output}){
         session=await privateSession(grant,platform.folders(),version)
       }
       const answer=session.revoked()?null:await session.request(id,method,params)
+      if(listing&&Array.isArray(answer?.result?.tools)){
+        for(const tool of answer.result.tools){
+          if(tool.name==='achoo_order')tool.description='先查能力与点数，按定稿原文提交一次。宽高均省略时编码 768×1344，显示 9:16。默认 124 帧、24 fps。显式尺寸成对传。未指定档位时留空，多档含均衡就推荐均衡，让本人选档核价。'+card
+          if(tool.name==='achoo_confirm')tool.description='旧版兼容入口，仅可取回确认链接，不能批准费用。'+card
+        }
+      }
       if(!session.revoked())return answer
       await disconnect()
       return listing?reply(id,{tools:tools()}):content(id,states.unauthorized,true)
