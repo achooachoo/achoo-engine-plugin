@@ -1,0 +1,20 @@
+{
+  "name": "achoo-codex",
+  "interface": {
+    "displayName": "Achoo Engine"
+  },
+  "plugins": [
+    {
+      "name": "achoo-engine",
+      "source": {
+        "source": "local",
+        "path": "./plugins/achoo-engine"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

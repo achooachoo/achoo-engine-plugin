@@ -1,0 +1,1 @@
+export const release=Object.freeze({"version":"1.0.0","bytes":21157,"sha256":"0e49084e89435eee92f20b4cb99ce7c7deb37ab0c70e4a44499007df0d9f2549","publicKey":"MCowBQYDK2VwAyEArQ9XjmnFnBB7CKjtRtIs9gzTLAvvIKTNXRk2W7eDDM4=","signature":"+3u9IrW+MjQiUR8Tn2VT+o/ZaaOzrFdruBNX3gVFEEf/oJZh4x3izu/Xk1UdIz3UWLV9dkKYJ3PMvuYunGGbBg=="})

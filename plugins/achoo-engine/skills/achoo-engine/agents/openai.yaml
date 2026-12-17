@@ -1,0 +1,7 @@
+interface:
+  display_name: "Achoo Engine"
+  short_description: "在对话中用文字或图片生成视频，首次连接由受邀成员本人确认。"
+  icon_small: "./assets/icon.png"
+  icon_large: "./assets/icon.png"
+  brand_color: "#FFC72C"
+  default_prompt: "请用 $achoo-engine 检查连接，帮我把视频需求整理成方案，等我确认后再生成。"
