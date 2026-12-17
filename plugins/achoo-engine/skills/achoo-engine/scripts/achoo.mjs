@@ -26,6 +26,7 @@ function failure(e){
   return Object.hasOwn(states,state)?state:'failed'
 }
 function select(selected,name){
+  if(name==='claude-ai'||name==='local-agent-mode-achoo')return selected==='claude-desktop'?selected:null
   if(name==='codex-mcp-client'){
     if(selected==='auto')return 'codex-plugin'
     return appFor(selected)==='codex'?selected:null
