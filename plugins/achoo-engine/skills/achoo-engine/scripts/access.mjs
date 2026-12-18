@@ -1,3 +1,4 @@
+import {logoutRequest} from './authorization.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {bound,cardMode,pairing,pluginVersion} from './cards.mjs'
 import {validRelease,verifyCore} from './core.mjs'
@@ -83,10 +84,10 @@ export function createAccess({release,platform}){
     const r=await platform.request({method:'POST',url:portal+'api/plugin-'+path,headers,body,
       redirect:'error',credentials:'omit',signal})
     signal?.throwIfAborted()
-    return response(r,!!token)
+    return response(r,path==='core')
   }
-  async function approval(runtime,signal,announce,claim){
-    const pair=claim?pairing():null
+  async function approval(runtime,signal,announce,claim,handshake){
+    const pair=claim?pairing(handshake):null
     const start=await post('start',pair?{runtime,...pair.start}:{runtime,pluginVersion},signal)
     check(keys(start,['id','deviceCode','userCode','expiresAt','interval'])&&uuid(start.id)&&
       ticket(start.deviceCode)&&typeof start.userCode==='string'&&/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(start.userCode)&&start.interval===5)
@@ -126,13 +127,13 @@ export function createAccess({release,platform}){
     check(fresh(row,appFor(row.runtime)),'EXPIRED')
     check(await platform.cache.install(bytes)===true&&await platform.cache.inspect()===true,'CORE_FAILED')
   }
-  async function connect(runtime,{signal,announce=()=>{},claim=false}={}){
+  async function connect(runtime,{signal,announce=()=>{},claim=false,handshake}={}){
     return locked(runtime,async appId=>{
       check(!claim||runtime==='codex-plugin')
       const current=await load(runtime)
       const retain=current.state==='ready'
       const existing=retain&&(current.row.pluginVersion===pluginVersion&&(!claim||bound(current.row))||!await platform.cache.inspect())
-      const row=existing?current.row:{...await approval(runtime,signal,announce,claim),runtime,pluginVersion}
+      const row=existing?current.row:{...await approval(runtime,signal,announce,claim,handshake),runtime,pluginVersion}
       if(retain&&!existing&&(claim||bound(current.row))&&!bound(row))return {state:'basic',appId}
       check(fresh(row,appId),'EXPIRED')
       if(!existing||!await platform.cache.inspect()){
@@ -164,9 +165,17 @@ export function createAccess({release,platform}){
     }),
     connect:(r,options)=>guard(()=>connect(r,options)),
     logout:r=>guard(()=>locked(r,async appId=>{
+      let revoked=false
+      try{
+        const {row,state}=await load(r)
+        if(state==='ready'){
+          const ack=await post('logout',logoutRequest(row),undefined,row.token)
+          revoked=keys(ack,['revoked','deviceId'])&&ack.revoked===true&&ack.deviceId===row.deviceId
+        }
+      }catch{/* 网络或签名失败时仍清除本机票，不能宣称远端已撤销。 */}
       await platform.vault.remove(r)
       check(await platform.vault.get(r)==null,'VAULT_FAILED')
-      return {state:'unbound',appId}
+      return {state:'unbound',appId,revoked}
     })),
     open:r=>guard(async()=>{
       const {row,state}=await load(r)

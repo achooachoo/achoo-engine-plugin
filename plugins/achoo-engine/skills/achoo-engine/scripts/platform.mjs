@@ -1,3 +1,4 @@
+import {appVersion} from './client.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -18,7 +19,7 @@ function need(ok){if(!ok)fail()}
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){fail(e?.code==='EADDRINUSE'?'BUSY':'PLATFORM')}}
 
 import {bound,validRequest,validStart,pluginVersion} from './cards.mjs'
-// 设备端只有四个 POST 目的地。URL、头和正文都由已核字段重新构造。
+// 设备端仅可访问固定 POST 目的地。URL、头和正文都由已核字段重新构造。
 async function post({bytes:maximum,sha256:coreSha256},{url,method,headers,body,redirect,credentials,signal}){
   need(method==='POST'&&redirect==='error'&&credentials==='omit'&&headers?.['content-type']==='application/json')
   const prefix=base+'api/plugin-',core=url===prefix+'core',card=url===prefix+'card'
@@ -30,6 +31,19 @@ async function post({bytes:maximum,sha256:coreSha256},{url,method,headers,body,r
     need(validRequest(body))
     h['x-achoo-audio']='sg17'
     h.authorization=headers.authorization
+    payload={...body}
+  }else if(url===prefix+'client'||url===prefix+'logout'){
+    need(exact(headers,'content-type','authorization')&&typeof headers.authorization==='string'&&
+      /^Bearer [A-Za-z0-9_-]{43}$/.test(headers.authorization)&&runtimes.some(r=>appFor(r)===body.appId))
+    h.authorization=headers.authorization
+    if(url===prefix+'client'){
+      need(exact(body,'appId','pluginVersion','uiKit','skillDigest')&&body.pluginVersion===appVersion&&
+        ['mcp-app','none'].includes(body.uiKit)&&typeof body.skillDigest==='string'&&/^[a-f0-9]{64}$/.test(body.skillDigest))
+    }else{
+      need(exact(body,'appId','deviceId','requestId','timestamp','signature')&&uuid(body.deviceId)&&uuid(body.requestId)&&
+        typeof body.timestamp==='string'&&/^[1-9]\d{12}$/.test(body.timestamp)&&Math.abs(Date.now()-Number(body.timestamp))<=60000&&
+        typeof body.signature==='string'&&(body.signature===''||/^[\w-]{86}$/.test(body.signature)))
+    }
     payload={...body}
   }else if(core){
     need(exact(headers,'content-type','authorization')&&typeof headers.authorization==='string'&&
@@ -62,8 +76,9 @@ async function post({bytes:maximum,sha256:coreSha256},{url,method,headers,body,r
   })
   try{
     const {statusCode:status,headersDistinct:all}=res
-    if(status>=400&&status<=599)return {status,headers:{},body:null}
-    need(status===200&&!all.location&&!all['set-cookie']&&!all['content-range']&&!all['content-encoding']&&
+    const failure=card&&[409,503].includes(status)
+    if(!failure&&status>=400&&status<=599)return {status,headers:{},body:null}
+    need((status===200||failure)&&!all.location&&!all['set-cookie']&&!all['content-range']&&!all['content-encoding']&&
       all['content-type']?.length===1&&(!all['content-length']||all['content-length'].length===1))
     const type=res.headers['content-type'],length=res.headers['content-length'],limit=core?maximum:card?65536:16384
     need(core?type==='application/octet-stream':/^application\/json(?:;\s*charset=utf-8)?$/i.test(type))

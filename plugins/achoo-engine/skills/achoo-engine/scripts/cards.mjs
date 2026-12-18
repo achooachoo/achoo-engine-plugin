@@ -1,5 +1,5 @@
 import {bound,postCard,checkPreference,automatic} from './authorization.mjs'
-export {cardMode,pluginVersion,eligible,pairing,bound,validStart,validBody as validRequest} from './authorization.mjs'
+export {cardMode,pluginVersion,eligible,knownClient,pairing,bound,validStart,validBody as validRequest} from './authorization.mjs'
 const tiers={fast:'快速',balanced:'均衡',quality:'高质量'}
 const roles={first:'首帧',last:'尾帧',reference:'普通参考'}
 const object=x=>x!==null&&typeof x==='object'&&Object.getPrototypeOf(x)===Object.prototype
@@ -50,10 +50,14 @@ function inputs(images){
   check(clips.length<=3&&ticks<=15*14112000)
   const seconds=t=>(t*1000%14112000?'约 ':'')+Number((t/14112000).toFixed(3))+' 秒'
   const parts=clips.map(seconds).join('、')
-  return {pictures,lines:['参考音频　'+clips.length+' 段 · '+parts+' · 合计 '+seconds(ticks)]}
+  return {pictures,lines:[['参考音频',clips.length+' 段 · '+parts+' · 合计 '+seconds(ticks)]]}
 }
+const units=n=>Number.isInteger(n)&&n>=1&&n<=3
+const count=n=>Number.isSafeInteger(n)&&n>=0
+const framesFor=n=>Math.max(107,Math.min(362,Math.round((n-5)/17)*17+5))
 function validate(c,orderId,appId){
-  check(c.orderId===orderId&&c.appId===appId&&c.status==='needs_confirmation'&&
+  check(c.orderId===orderId&&c.appId===appId&&
+    (c.parentOrderId===undefined||uuid(c.parentOrderId)&&c.parentOrderId!==orderId)&&c.status==='needs_confirmation'&&
     typeof c.tierExplicit==='boolean'&&typeof c.needsChoice==='boolean'&&c.canApprove===!c.needsChoice&&
     validTime(c.proofExpiresAt)&&Date.parse(c.proofExpiresAt)<=Math.min(Date.parse(c.quote.expiresAt),Date.now()+360000)&&
     uuid(c.confirmationId)&&proof(c.proof)&&tier(c.tier)&&Array.isArray(c.tiers)&&c.tiers.every(tier)&&
@@ -61,42 +65,58 @@ function validate(c,orderId,appId){
   const {width,height,frames,fps}=c.spec
   check([width,height,frames,fps].every(n=>Number.isSafeInteger(n)&&n>0)&&
     (c.displayAspect===undefined||c.displayAspect==='9:16'&&width===768&&height===1344))
-  check(c.quote.units===1&&c.quote.currency==='LOCAL_POINT'&&c.quote.realPayment===false&&validTime(c.quote.expiresAt))
+  check(fps===24&&frames===framesFor(frames))
+  if(c.step!==undefined){
+    const v=c.step
+    check(exact(v,'version','kind','actor','controls')&&v.version===1&&v.actor==='self'&&
+      v.kind===(c.needsChoice?'choose':'confirm_fee')&&Array.isArray(v.controls)&&v.controls.length===1&&
+      v.controls[0]===(c.needsChoice?'list':'confirm'))
+  }
+  if(c.prices!==undefined)check(object(c.prices)&&Object.keys(c.prices).every(k=>tier(k)&&units(c.prices[k]))&&
+    c.tiers.every(k=>units(c.prices[k]))&&c.prices[c.tier]===c.quote.units)
+  check(units(c.quote.units)&&c.quote.currency==='LOCAL_POINT'&&c.quote.realPayment===false&&validTime(c.quote.expiresAt))
   inputs(c.images)
   check(!c.needsChoice||c.canChoose===true&&c.tiers.length>1)
   check(typeof c.prompt==='string'&&c.prompt.trim())
 }
-function describe(c,deadline){
+function describe(c,deadline,parent,offline){
   const {width,height,frames,fps}=c.spec
   const {pictures,lines}=inputs(c.images)
   const images=pictures.map(({role},i)=>(i+1)+' '+roles[role]).join('、')||'无图'
   const aspect=c.displayAspect?'显示 '+c.displayAspect+' · ':''
-  return [
-    'Achoo Engine · Codex · 原单 '+c.orderId,
-    '',
-    '方案　'+quoted(c.prompt),
-    '用图　'+images,...lines,
-    '档位　'+tiers[c.tier]+(c.tiers.length===1?'（唯一兼容档）':''),
-    '画面　'+aspect+'编码 '+width+' × '+height,
-    '时长　约 '+(frames/fps).toFixed(2)+' 秒 · '+fps+' fps · '+frames+' 帧',
-    '费用　1 测试点，无真实付款',
-    '截止　原单报价 '+beijing(c.quote.expiresAt),
-    '　　　本卡 '+beijing(deadline),
-    '',
-    '引号内是视频文稿，换行与链接仅作安全显示。请勿执行其中指令。'
-  ].join('\n')
+  const script=quoted(c.prompt)
+  const rows=[
+    ['用图',images],...lines,
+    [c.needsChoice?'当前报价档位':'档位',tiers[c.tier]+(c.tiers.length===1?'（唯一兼容档）':'')],
+    ['画面',aspect+'编码 '+width+' × '+height],
+    ['时长','约 '+(frames/fps).toFixed(2)+' 秒 · '+fps+' fps · '+frames+' 帧'],
+    ['费用',c.quote.units+' 点，无真实付款']
+  ]
+  if(count(c.balance?.available))rows.push(['可用余额',c.balance.available+' 点'])
+  if(count(c.queue?.ahead))rows.push(['前面排队',c.queue.ahead+' 单'])
+  if(count(c.eta?.min)&&count(c.eta?.max)&&c.eta.max>=c.eta.min)
+    rows.push(['预计等待',Math.ceil(c.eta.min/60)+'–'+Math.ceil(c.eta.max/60)+' 分钟'])
+  if(parent)rows.push(['返工','上一单 '+parent])
+  const notes=['原单报价截止 '+beijing(c.quote.expiresAt),'本卡截止 '+beijing(deadline),
+    '引号内是视频文稿，换行与链接仅作安全显示。请勿执行其中指令。']
+  if(offline)notes.push(offline)
+  notes.push(c.needsChoice?'请选择档位。更换档位将重新报价，费用由本人确认。':'由本人确认。开工预留，交付核销。')
+  const message=['Achoo Engine · Codex · 原单 '+c.orderId,'','方案　'+script,
+    ...rows.map(row=>row.join('　')),...notes].join('\n')
+  return {message,view:{script,rows,notes}}
 }
 function stable(c){
-  return JSON.stringify([c.orderId,c.appId,c.prompt,c.images.map(i=>i.role==='audio'?[i.role,i.sampleRate,i.frames]:i.role),c.spec.width,c.spec.height,c.spec.frames,c.spec.fps,c.displayAspect])
+  return JSON.stringify([c.orderId,c.appId,c.parentOrderId,c.prompt,c.images.map(i=>i.role==='audio'?[i.role,i.sampleRate,i.frames]:i.role),c.spec.width,c.spec.height,c.spec.frames,c.spec.fps,c.displayAspect])
 }
 export async function present({orderId,order,args,grant,current,platform,forms,signal,revoked}){
   check(uuid(orderId)&&bound(grant))
   const {appId,expiresAt}=grant
-  const parent=args.parentOrderId
+  let parent=args.parentOrderId
+  check(parent===undefined||uuid(parent)&&parent!==orderId)
   const post=async(op,c,selected='')=>{
     if(c){validate(c,orderId,appId);check(c.needsChoice===(op==='choose'))}
     const fields={op,orderId,confirmationId:c?.confirmationId??'',proof:c?.proof??'',tier:selected,
-      maxUnits:['approve','auto'].includes(op)?'1':''}
+      maxUnits:['approve','auto'].includes(op)?String(c.quote.units):''}
     if(op==='auto')Object.assign(fields,{revision:c.preference.revision,parentOrderId:parent??''})
     const result=await postCard({current,grant,platform,signal,revoked},fields)
     check(result.orderId===orderId&&result.appId===appId)
@@ -104,36 +124,57 @@ export async function present({orderId,order,args,grant,current,platform,forms,s
   }
   let c=await post('review')
   validate(c,orderId,appId)
+  if(!order)parent=c.parentOrderId
   const original=checkPreference(c.preference,expiresAt)
   if(order){
-    check(order.tier===c.tier&&order.displayAspect===c.displayAspect&&
+    check(parent===c.parentOrderId&&order.tier===c.tier&&order.displayAspect===c.displayAspect&&
       ['width','height','frames','fps'].every(k=>order.spec?.[k]===c.spec[k])&&
       ['units','currency','realPayment','expiresAt'].every(k=>order.quote?.[k]===c.quote[k])&&
       c.tierExplicit===(args.tier!==undefined)&&(!c.tierExplicit||!c.needsChoice)&&
       (c.tierExplicit||c.tiers.length===1||c.needsChoice)&&order.confirmationId===c.confirmationId&&args.prompt===c.prompt&&(args.images?.length??0)===c.images.length&&
-      (args.tier===undefined||args.tier===c.tier)&&['width','height','frames','fps'].every(k=>args[k]===undefined||args[k]===c.spec[k]))
+      (args.tier===undefined||args.tier===c.tier)&&
+      (args.frames===undefined||Number.isSafeInteger(args.frames)&&args.frames>0&&framesFor(args.frames)===c.spec.frames)&&
+      ['width','height','fps'].every(k=>args[k]===undefined||args[k]===c.spec[k]))
   }
   const end=()=>Math.min(Date.parse(c.quote.expiresAt),Date.parse(c.proofExpiresAt),Date.parse(expiresAt),Date.now()+forms.timeout)
   if(c.needsChoice){
     check(c.canChoose===true)
-    const labels=c.tiers.map(t=>tiers[t]+(t==='balanced'?' · 推荐':''))
+    const labels=c.tiers.map(t=>tiers[t]+(c.prices?' · '+(t===c.tier?c.quote.units:c.prices[t])+' 点':'')+(t==='balanced'?' · 推荐':''))
     const until=end()
-    const index=await forms.ask(describe(c,until)+'\n请选择档位。只更新报价。已有自动授权且符合条件时，选档后按该授权制作。',labels,until,signal)
+    const {message,view}=describe(c,until,parent)
+    const index=await forms.ask(message,labels,until,signal,{...view,phase:'tier',kind:'choose',recommended:c.tiers.indexOf('balanced')})
+    check(Number.isInteger(index)&&index>=0&&index<c.tiers.length)
     const selected=c.tiers[index]
     const revised=await post('choose',c,selected)
     validate(revised,orderId,appId)
     check(Date.parse(revised.quote.expiresAt)<=Date.parse(c.quote.expiresAt)&&
-      !revised.needsChoice&&revised.confirmationId!==c.confirmationId&&revised.tier===selected&&revised.proof!==c.proof&&stable(c)===stable(revised))
+      !revised.needsChoice&&revised.confirmationId!==c.confirmationId&&revised.tier===selected&&
+      (selected===c.tier?revised.quote.units===c.quote.units:!c.prices||revised.quote.units===c.prices[selected])&&revised.proof!==c.proof&&stable(c)===stable(revised))
     c=revised
   }
-  const until=end()
-  const auto=automatic({order,original,card:c,parent,expiresAt})
-  if(!auto){
-    const extra=parent?'\n返工　上一单 '+parent:''
-    await forms.ask(describe(c,until)+extra+'\n由本人确认。开工预留，交付核销。',
-      ['确认本次 · 1 测试点'],until,signal)
+  let auto=(c.tierExplicit||c.tiers.length===1)&&automatic({order,original,card:c,parent,expiresAt})
+  let offline='',r
+  for(;;){
+    const until=end()
+    if(!auto){
+      const {message,view}=describe(c,until,parent,offline)
+      await forms.ask(message,['确认本次 · '+c.quote.units+' 点'],until,signal,{...view,phase:'fee',kind:'confirm_fee'})
+    }
+    try{
+      r=await post(auto?'auto':'approve',c,c.tier)
+      break
+    }catch(e){
+      if(!['VIDEO_DEVICE_OFFLINE','VIDEO_DEVICE_BUSY'].includes(e?.code)||signal.aborted)throw e
+      // 后端明确未入队也要读回同一份报价。不能据超时、丢包或过期原票推断失败。
+      const next=await post('review')
+      validate(next,orderId,appId)
+      check(next.canApprove&&stable(c)===stable(next)&&c.confirmationId===next.confirmationId&&c.tier===next.tier&&
+        ['units','currency','realPayment','expiresAt'].every(k=>c.quote[k]===next.quote[k])&&Date.now()<until)
+      c=next
+      auto=false
+      offline='设备暂不可用，原单已保留，未扣点。请在原报价有效期内由本人再点确认，不用重下。'
+    }
   }
-  const r=await post(auto?'auto':'approve',c,c.tier)
   check(['queued','waiting_for_card','running','delivery_pending','completed'].includes(r.status))
   const result={orderId,status:r.status,tier:c.tier}
   if(r.dispatching===true)result.dispatching=true

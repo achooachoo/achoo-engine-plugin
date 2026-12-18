@@ -13,18 +13,26 @@ const keys=op=>op==='settings'||op==='save'?settingsKeys:op==='auto'?autoKeys:or
 
 export const cardMode='mcp-app'
 export const pluginVersion='1.4.0'
-const runtime='codex-plugin',clientName='codex-mcp-client',clientVersion='0.179.0-alpha.5.1',protocolVersion='2025-06-18'
-const host=JSON.stringify([runtime,clientName,clientVersion,protocolVersion])
-const profile={clientName,clientVersion,protocolVersion,cardMode,pluginVersion}
-const object=x=>x!==null&&typeof x==='object'&&Object.getPrototypeOf(x)===Object.prototype
-export function eligible(selected,{clientInfo,capabilities,protocolVersion:version}){
-  return selected===runtime&&clientInfo.name===clientName&&clientInfo.version===clientVersion&&version===protocolVersion&&
-    object(capabilities.extensions?.['openai/elicitation']?.form)&&object(capabilities.elicitation?.form)
+const runtime='codex-plugin',clientName='codex-mcp-client'
+const host=JSON.stringify([runtime,clientName])
+// 保留旧票原有绑定，不接受任意附加的宿主字段。
+const legacyHost=JSON.stringify([runtime,clientName,'0.179.0-alpha.5.1','2025-06-18'])
+const profile={clientName,cardMode,pluginVersion}
+const validVersion=v=>typeof v==='string'&&v.length<=64&&/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:[-+][0-9A-Za-z.-]{1,48})?$/.test(v)
+const supported=v=>v==='2025-06-18'
+export function knownClient({clientInfo,protocolVersion}={}){
+  return clientInfo?.name===clientName&&validVersion(clientInfo.version)&&supported(protocolVersion)
 }
-export function pairing(){
+export function eligible(selected,params){
+  const types=params?.capabilities?.extensions?.['io.modelcontextprotocol/ui']?.mimeTypes
+  return selected===runtime&&knownClient(params)&&Array.isArray(types)&&types.includes('text/html;profile=mcp-app')
+}
+export function pairing(params){
+  check(eligible(runtime,params))
+  const clientVersion=params.clientInfo.version,protocolVersion=params.protocolVersion
   const {privateKey,publicKey}=generateKeyPairSync('ed25519')
   return {
-    start:{...profile,publicKey:publicKey.export({type:'spki',format:'der'}).toString('base64url')},
+    start:{...profile,clientVersion,protocolVersion,publicKey:publicKey.export({type:'spki',format:'der'}).toString('base64url')},
     local:{cardHost:host,cardKey:privateKey.export({type:'pkcs8',format:'der'}).toString('base64url')}
   }
 }
@@ -35,15 +43,22 @@ function key(value){
   return result
 }
 export function bound(g){
-  if(g.runtime!==runtime||g.appId!=='codex'||g.cardHost!==host||g.cardMode!==cardMode)return false
+  if(g.runtime!==runtime||g.appId!=='codex'||![host,legacyHost].includes(g.cardHost)||g.cardMode!==cardMode)return false
   key(g.cardKey)
   return true
 }
 export function validStart(body){
-  return exact(body,['runtime',...Object.keys(profile),'publicKey'])&&body.runtime===runtime&&
+  return exact(body,['runtime',...Object.keys(profile),'clientVersion','protocolVersion','publicKey'])&&body.runtime===runtime&&
+    validVersion(body.clientVersion)&&supported(body.protocolVersion)&&
     Object.entries(profile).every(([k,v])=>body[k]===v)&&typeof body.publicKey==='string'&&
     /^[\w-]{59}$/.test(body.publicKey)&&Buffer.from(body.publicKey,'base64url').toString('base64url')===body.publicKey&&
     body.publicKey.startsWith('MCowBQYDK2VwAyEA')
+}
+
+export function logoutRequest(grant){
+  const body={appId:grant.appId,deviceId:grant.deviceId,requestId:randomUUID(),timestamp:String(Date.now())}
+  const bytes=Buffer.from(JSON.stringify(['achoo-plugin-logout-v1',...Object.values(body)]))
+  return {...body,signature:grant.cardKey?sign(null,bytes,key(grant.cardKey)).toString('base64url'):''}
 }
 
 export function validBody(b){
@@ -57,7 +72,7 @@ export function validBody(b){
   if(b.op==='review')return b.confirmationId+b.proof+b.tier+b.maxUnits===''
   if(!uuid(b.confirmationId)||!/^[a-f0-9]{64}$/.test(b.proof)||!['fast','balanced','quality'].includes(b.tier))return false
   if(b.op==='choose')return b.maxUnits===''
-  return b.maxUnits==='1'&&(b.op==='approve'||b.op==='auto'&&uuid(b.revision)&&
+  return ['1','2','3'].includes(b.maxUnits)&&(b.op==='approve'||b.op==='auto'&&uuid(b.revision)&&
     (b.parentOrderId===''||uuid(b.parentOrderId)&&b.parentOrderId!==b.orderId))
 }
 export async function postCard(ctx,fields){
@@ -77,6 +92,10 @@ export async function postCard(ctx,fields){
     headers:{'content-type':'application/json',authorization:'Bearer '+grant.token},redirect:'error',credentials:'omit',signal})
   signal.throwIfAborted()
   if(r.status===401)await ctx.revoked?.()
+  if([409,503].includes(r.status)&&r.body?.ok===false&&
+    ['VIDEO_DEVICE_OFFLINE','VIDEO_DEVICE_BUSY','UPDATE_REQUIRED','AUDIO_CLIENT_REQUIRED','QUOTA_EXCEEDED',
+      'AUDIO_PAUSED','QUOTE_EXPIRED','APPROVAL_MISMATCH'].includes(r.body.error?.code))
+    throw Object.assign(Error('CARD_STOPPED'),{code:r.body.error.code})
   check(r.status===200&&exact(r.body,['ok','result'])&&r.body.ok===true&&await current()&&fresh(grant.expiresAt))
   signal.throwIfAborted()
   return r.body.result
@@ -139,8 +158,8 @@ function bindDaily({postCard,check,exact,uuid,fresh,modes,titles,labels,brand}){
       minutes=today
       const terms=[
         '当前　'+summary(p),'选择　'+titles[i]+' · '+scope,
-        cap==='all'?'上限　今天都跳过确认，不设额外点数上限。后续加点也能使用，可能用完所有可用点数。':'上限　本次累计 '+cap+' 点。受理占名额，取消或失败不补回名额。',
-        '费用　仅视频制作，每单 1 测试点，无真实付款。仍核对余额、预留和排队名额，不能透支。开工预留，交付核销。',
+        cap==='all'?'上限　今天都跳过确认，不设额外点数上限。后续加点也能使用，可能用完所有可用点数。':'上限　本次累计 '+cap+' 点。按报价占用。取消或失败核实释放后返还名额，结果不明仍占用。',
+        '费用　仅视频制作，以本单点数报价为准，无真实付款。仍核对余额、预留和排队名额，不能透支。开工预留，交付核销。',
         mode==='skip'?'返工　限已验片未达要求的同稿、图、规格和档位，每链最多 3 次，共用当日授权。':'返工　仍须本人逐单确认。',
         '例外　首单必须本人点卡。多档待选、资料不全或需本人声明时暂停。',
         deadline,'撤回　启用替换原授权。切回手动或撤销设备立即停止授权，不取消已受理订单。不自动续期。'
@@ -158,6 +177,7 @@ export const {settings,checkPreference,validLimit}=bindDaily({postCard,check,exa
 export function automatic({order,original,card,parent,expiresAt}){
   const p=checkPreference(card.preference,expiresAt)
   if(!order||original.manualRequired||p.manualRequired||p.mode==='manual'||parent&&p.mode!=='skip')return false
+  if(card.manualRequired===true||p.cap!=='all'&&p.spent+card.quote.units>p.cap)return false
   check(!card.needsChoice&&card.canApprove&&original.revision===p.revision&&original.mode===p.mode)
   return true
 }

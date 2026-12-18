@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Achoo Engine</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#1a1520,#f7f4fa);--sub:light-dark(#655f6d,#c3bacd);--line:light-dark(#e4e0e7,#4d4752);--bg:light-dark(#fff,#241f2b);--soft:light-dark(#f6f4f7,#342d3d);--accent:light-dark(#735000,#ffd45c);--tint:light-dark(#fff5d0,#493b15);--yellow:#FFC72C}
+#clock{justify-self:end;line-height:1;margin-bottom:-4px}
+*{box-sizing:border-box}
+body{margin:0;padding:1px;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+article{max-width:760px;margin:auto;background:var(--bg);padding:18px 20px;border:1px solid var(--line);border-radius:19px;display:grid;gap:14px}
+header,footer,.line,.actions,.brand{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,footer,.line{justify-content:space-between}
+.brand{font-size:15px;font-weight:650}
+svg{width:27px;height:27px;flex:none}
+h1,p,dl,dd{margin:0}
+h1{font-size:19px;font-weight:650;line-height:1.45}
+section{display:grid;gap:11px;min-width:0}
+small,dt,#clock,#notice{color:var(--sub);font-size:12px}
+#clock{font-variant-numeric:tabular-nums}
+#badge{padding:3px 9px;border-radius:8px;background:var(--tint);color:var(--accent);font-size:12px}
+#clock:empty,#notice:empty,footer:empty{display:none}
+#notice{line-height:1.65}
+.caption{font-size:13px;color:var(--sub);white-space:pre-line}
+.brief{font-size:15px;white-space:pre-wrap;line-height:1.7}
+.script{max-height:12em;overflow:auto;overscroll-behavior:contain}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:7px 18px;border-block:1px solid var(--line);padding-block:12px}
+dl div{display:flex;gap:12px;align-items:baseline;min-width:0}
+dt{white-space:nowrap;flex:none}
+dd{font-size:13px}
+.row{grid-column:1/-1}
+.terms{background:var(--soft);border-radius:12px;padding:10px 13px;white-space:pre-wrap;font-size:13px}
+button{font:inherit;border:1px solid var(--line);border-radius:22px;padding:9px 16px;min-height:42px;background:var(--bg);color:var(--ink);cursor:pointer;font-weight:550}
+button:hover{background:var(--soft)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.primary{background:var(--yellow);color:#1a1520;border-color:transparent}
+.primary:hover{background:#ffda67}
+button:disabled{opacity:.58;cursor:default}
+.actions{margin-left:auto;justify-content:flex-end}
+.choice{display:grid;grid-template-columns:1fr;gap:8px}
+.choice button{border-radius:12px;text-align:left;display:flex;gap:7px 12px;align-items:center;justify-content:space-between;padding:11px 14px}
+.choice button span{display:grid;gap:1px;min-width:0}
+.choice button small{font-weight:400}
+.choice button::after{content:"›";color:var(--accent);font-size:19px}
+.limits{display:flex;gap:8px;flex-wrap:wrap}
+.limits button{flex:1 0 auto}
+.custom{display:grid;gap:7px;margin:0;padding:12px 14px;background:var(--soft);border-radius:12px}
+.custom label{font-weight:550}
+.custom input{background:var(--bg);border:1px solid var(--line);border-radius:10px;min-width:0;min-height:42px;padding:0 12px;font:inherit;color:var(--ink);width:100%}
+.custom small{white-space:normal}
+.custom button{justify-self:end}
+.limits button[aria-expanded=true]{border-color:var(--accent);background:var(--tint)}
+strong{font-weight:650}
+.price{font-size:17px}
+.range{background:var(--soft);border-radius:12px;padding:13px 17px;display:grid;gap:6px}
+input[type=range]{width:100%;margin:0;accent-color:var(--accent);min-height:24px;cursor:pointer;display:block}
+.range .line{display:flex;gap:4px;flex-wrap:nowrap}
+.range span{font-size:13px;color:var(--sub)}
+.range .picked{color:var(--accent);font-weight:650}
+@media(max-width:560px){article{padding:15px;gap:12px}dl{grid-template-columns:1fr;gap:6px}button{min-height:44px}.price{font-size:15px}.actions{gap:6px}.brand{font-size:14px}}
+@media(max-width:365px){article{padding:12px}.actions button{padding:8px 11px;font-size:13px}.range{padding:10px}.brand{gap:6px}.limits button{flex-basis:100%;padding:7px}}
+@media(pointer:coarse){button,input[type=range]{min-height:44px}}
+</style>
+</head>
+<body>
+<article>
+<header><span class="brand"><svg viewBox="113 -12.75 93.5 93.5" aria-hidden="true">
+<rect x="113" y="-12.75" width="93.5" height="93.5" rx="21" fill="#FFC72C"/>
+<g transform="translate(139 34)"><circle r="18" fill="#1A1520"/><circle r="11.5" fill="#FFFFFF"/><circle cx="3.6" cy="-2.7" r="6.55" fill="#1A1520"/><circle cx="1.3" cy="-5.34" r="1.96" fill="#FFFFFF"/></g><g transform="translate(180.5 34)"><circle r="18" fill="#1A1520"/><circle r="11.5" fill="#FFFFFF"/><circle cx="3.6" cy="-2.7" r="6.55" fill="#1A1520"/><circle cx="1.3" cy="-5.34" r="1.96" fill="#FFFFFF"/></g>
+</svg>Achoo Engine</span><span id="badge">仅本设备</span></header>
+<small id="clock" aria-live="off"></small>
+<section aria-live="polite" id="content"><p>正在连接本机插件…</p></section>
+<footer id="footer"></footer>
+<div id="notice" role="status"></div>
+</article>
+<script>
+(()=>{
+ 'use strict'
+ const get=id=>document.getElementById(id)
+ const pane=get('content'),footer=get('footer'),notice=get('notice')
+ const titles={preference:'个人设置',limit:'选择当日额度',authorize:'确认当日授权',tier:'选择制作档位',fee:'确认本次制作'}
+ const statuses={queued:'排队中',waiting_for_card:'等待显卡',running:'制作中',delivery_pending:'待交付',completed:'已交付'}
+ const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(s)
+ const node=(kind,label='',style='')=>{
+   const n=document.createElement(kind)
+   if(style)n.className=style
+   if(label)n.textContent=label
+   return n
+ }
+ const button=(label,run,css)=>{
+   const b=node('button',label,css)
+   b.type='button'
+   b.onclick=e=>{if(e.isTrusted&&!b.disabled)run()}
+   return b
+ }
+ let state='loading',api,orderId,wait,arm,expires=0,seq=10,activeId,infoId,initial=false,lockedUntil=0
+ let expected=['preference','tier','fee','done']
+ // 首次只发送公开握手。票据和业务消息只发往初始化响应的来源。
+ let peer
+ const send=(method,params,id)=>{
+   if(!peer&&method!=='ui/initialize')return
+   window.parent.postMessage({jsonrpc:'2.0',method,params,...(id?{id}:{})},peer??'*')
+ }
+ const resize=()=>{if(api)send('ui/notifications/size-changed',{height:Math.ceil(document.body.getBoundingClientRect().height)})}
+ const clear=()=>{
+   clearTimeout(wait);clearInterval(arm);get('clock').textContent=''
+   pane.replaceChildren();footer.replaceChildren();notice.textContent=''
+ }
+ function end(kind,text,title){
+   clear();state='ended'
+   get('badge').textContent=title||(kind==='done'?'已保存':kind==='cancelled'?'已取消':'已停止')
+   pane.append(node('p',text,'brief'))
+   if(orderId)pane.append(node('small','原单 '+orderId))
+   resize()
+ }
+ function stop(){
+   end('stopped',orderId?'未取得有效回执。请只查原单状态，勿重复提交。':'未取得有效回执。请核对本机设置，勿重复提交。')
+ }
+ function finish(data,changed){
+   if(!['done','cancelled','stopped'].includes(data?.state)||typeof data.message!=='string'||!data.message)return stop()
+   end(data.state,data.message,data.state==='done'&&orderId?statuses[data.status]:null)
+   if(!changed||data.state!=='done')return
+   const prompt=orderId?'Achoo Engine · 原单 '+orderId+' 已有回执。请仅查这张原单，不重新提交。':
+     'Achoo Engine · 个人设置已保存。此消息只同步结果，不授权新操作。'
+   const fallback=()=>{notice.textContent=orderId?'原单回执已显示。若需继续，请在聊天中查这张原单。':'设置已保存。聊天未返回同步回执，无需重复设置。'}
+   if(api?.message){
+     infoId=++seq
+     send('ui/message',{role:'user',content:[{type:'text',text:prompt}]},infoId)
+     wait=setTimeout(fallback,12000)
+   }else fallback()
+ }
+ function choose(ticket,cancel=false,amount){
+   if(state!=='ready'||Date.now()<lockedUntil)return
+   if(Date.now()>=expires)return expire()
+   state='sending'
+   clearInterval(arm)
+   for(const b of document.querySelectorAll('button,input'))b.disabled=true
+   notice.textContent=cancel?'正在取消本次操作…':'正在核对本次选择…'
+   activeId=++seq
+   send('tools/call',{name:'achoo_card',arguments:amount===undefined?{ticket}:{ticket,amount}},activeId)
+   wait=setTimeout(()=>end('stopped',orderId?'回执未到，可能仍在受理，请查原单。不要重复提交。':'设置回执未到，请先核对本设备的状态。'),35000)
+ }
+ function expire(){
+   end('stopped',orderId?'本卡已过期，未继续提交。请先查原单。':'本次设置已过期，未继续提交。')
+ }
+ function costs(view,message){
+   if(!view?.rows){
+     pane.append(node('p',message,'brief'),node('small','原单 '+orderId))
+     return true
+   }
+   const {script,rows,notes}=view
+   if(typeof script!=='string'||!Array.isArray(rows)||!rows.length||rows.length>16||
+     !rows.every(row=>Array.isArray(row)&&row.length===2&&row.every(v=>typeof v==='string'))||
+     !Array.isArray(notes)||!notes.every(v=>typeof v==='string'))return false
+   const story=node('p',script,'brief script'),grid=node('dl')
+   pane.append(story)
+   if(story.scrollHeight>story.clientHeight){
+     story.tabIndex=0
+     pane.append(node('small','文稿较长，可在上方滚动查看全文。'))
+   }
+   for(const [title,value] of rows){
+     const item=node('div')
+     if(value.length>14)item.className='row'
+     item.append(node('dt',title),node('dd',value))
+     grid.append(item)
+   }
+   pane.append(grid,node('p',notes.join('\n'),'caption'),node('small','原单 '+orderId))
+   return true
+ }
+ const phaseOf=d=>d.view?.kind==='choose'?'tier':d.view?.kind==='confirm_fee'?'fee':d.phase
+ function show(d,t){
+   const {labels,message}=d
+   const phase=phaseOf(d)
+   if(!Object.hasOwn(titles,phase)||!Array.isArray(labels)||!labels.length||labels.length>12||
+     !labels.every(x=>typeof x==='string'&&x.length>0&&x.length<96)||
+     typeof message!=='string'||!message.trim()||typeof d.expiresAt!=='string'||
+     !Array.isArray(t?.options)||t.options.length!==labels.length)return stop()
+   const all=[...t.options,t.cancel]
+   if(!all.every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v))||new Set(all).size!==all.length)return stop()
+   expires=Date.parse(d.expiresAt)
+   if(!Number.isFinite(expires)||expires<=Date.now())return expire()
+   if((phase==='preference'||phase==='limit')&&labels.length!==3)return stop()
+   const business=phase==='tier'||phase==='fee'
+   if(business!==Boolean(orderId)||phase==='tier'&&labels.length<2||['authorize','fee'].includes(phase)&&labels.length!==1)return stop()
+   clear();state='ready'
+   get('badge').textContent=business?'视频制作':'仅本设备'
+   const top=node('div','','line')
+   const clock=get('clock')
+   top.append(node('h1',titles[phase]));pane.append(top)
+   const tick=()=>{
+     const s=Math.ceil((expires-Date.now())/1000)
+     if(s<=0)return expire()
+     clock.textContent='剩余 '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
+   }
+   arm=setInterval(tick,1000);tick()
+   if(state!=='ready')return
+   const lines=message.split('\n').filter(x=>!x.startsWith('Achoo Engine · 本设备个人设置'))
+   const go=(n,amount)=>{
+     expected=phase==='preference'&&n!==0?['limit']:phase==='limit'?['authorize']:phase==='tier'||phase==='fee'?['fee','done']:['done']
+     choose(t.options[n],false,amount)
+   }
+   const buttons=node('div','','actions')
+   buttons.append(button('取消',()=>{expected=[];choose(t.cancel,true)}))
+   if(business&&!costs(d.view,message))return stop()
+   if(phase==='preference'){
+     const choices=node('div','','choice')
+     const notes=lines.filter(x=>x&&!labels.some(label=>x.startsWith(label+'　')))
+     if(notes[0]?.startsWith('当前'))pane.append(node('p',notes.shift()))
+     labels.forEach((label,i)=>{
+       const option=button('',()=>go(i)),inner=node('span')
+       inner.append(node('strong',label))
+       const detail=lines.find(x=>x.startsWith(label+'　'))
+       if(detail)inner.append(node('small',detail.slice(label.length+1)))
+       option.append(inner);choices.append(option)
+     })
+     pane.append(choices,node('p',notes.join('\n'),'caption'))
+   }else if(phase==='limit'){
+     pane.append(node('p',lines.join('\n').trim(),'caption'))
+     const group=node('div','','limits')
+     let field
+     const custom=button(labels[2],()=>{
+       if(state!=='ready'||Date.now()<lockedUntil)return
+       if(field){field.focus();return}
+       const box=node('div','','custom'),title=node('label','当日累计上限（点）')
+       field=node('input')
+       field.type='text';field.inputMode='numeric';field.id='amount';field.autocomplete='off'
+       title.htmlFor=field.id
+       const message=node('small','输入 1 至 1000000 的整数，不能超过当前可用点数。')
+       message.id='amount-hint';message.setAttribute('role','status')
+       field.setAttribute('aria-describedby',message.id)
+       const valid=()=>/^(?:[1-9]\d{0,5}|1000000)$/.test(field.value)
+       const next=button('核对授权',()=>{if(valid())go(2,field.value)},'primary')
+       next.disabled=true
+       field.oninput=()=>{
+         const ok=valid()
+         field.setAttribute('aria-invalid',String(!ok))
+         next.disabled=!ok||state!=='ready'
+         message.textContent=ok?'下一步核对 '+field.value+' 点授权，尚未启用。':'请用半角数字输入 1 至 1000000 的整数，首位不能是 0。'
+       }
+       custom.setAttribute('aria-expanded','true')
+       box.append(title,field,message,next);pane.append(box);field.focus();resize()
+     })
+     custom.setAttribute('aria-expanded','false')
+     group.append(button(labels[0],()=>go(0)),button(labels[1],()=>go(1)),custom)
+     pane.append(group,node('small','选好额度后还需单独点击启用。'))
+   }else if(phase==='tier'&&labels.length>3){
+     const options=node('div','','choice')
+     labels.forEach((label,i)=>options.append(button(label,()=>go(i))))
+     pane.append(options)
+   }else if(phase==='tier'){
+     const field=node('div','','range'),row=node('div','','line'),range=node('input')
+     range.type='range';range.min=0;range.max=labels.length-1;range.step=1
+     range.value=String(d.view?.recommended>=0&&d.view.recommended<labels.length?d.view.recommended:0)
+     range.setAttribute('aria-label','制作档位')
+     const options=labels.map(s=>node('span',s))
+     const select=button('',()=>go(Number(range.value)),'primary')
+     range.oninput=()=>{
+       const i=Number(range.value)
+       options.forEach((n,j)=>n.classList.toggle('picked',i===j))
+       range.setAttribute('aria-valuetext',labels[i])
+       select.textContent='选用'+labels[i]
+     }
+     row.append(...options);range.oninput();field.append(range,row)
+     pane.append(field);buttons.append(select)
+   }else{
+     if(phase==='authorize')pane.append(node('p',lines.join('\n').trim(),'terms'))
+     buttons.append(button(labels[0],()=>go(0),'primary'))
+   }
+   if(api?.message)footer.append(node('small',business?'受理后将原单号同步到本聊天':'保存后仅同步完成状态到本聊天'))
+   footer.append(buttons)
+   if(lockedUntil>Date.now()){
+     const targets=document.querySelectorAll('button')
+     for(const b of targets)b.disabled=true
+     setTimeout(()=>{if(state==='ready')for(const b of targets)b.disabled=false},lockedUntil-Date.now()+1)
+   }
+   resize()
+ }
+ function render(result,changed){
+   const data=result?.structuredContent
+   if(result?.isError&&!data)return stop()
+   if(!data){
+     const text=result?.content?.[0]?.text
+     if(!changed&&typeof text==='string'&&text.trim()){
+       if(!text.trim().startsWith('{'))return end('stopped',text)
+       try{
+         const response=JSON.parse(text),o=response.result
+         if(response.v===1&&response.ok===true&&uuid(o?.orderId)){
+           orderId=o.orderId
+           if(o.status==='clarify')return end('stopped','请在聊天中核对需要补充的内容。本次没有费用确认。','待补充')
+           if(Object.hasOwn(statuses,o.status))return end('done','已找到原单。请只查看原单进度，不要重复提交。',statuses[o.status])
+         }
+       }catch{}
+     }
+     return stop()
+   }
+   if(result.isError&&data.state!=='stopped')return stop()
+   if(data.state!=='stopped'&&!expected.includes(data.state==='pending'?phaseOf(data):data.state)&&
+       !(data.state==='cancelled'&&expected.length===0))return stop()
+   if(changed&&data.orderId!==orderId&&data.state!=='stopped')return stop()
+   if(data.orderId!==undefined){
+     if(!uuid(data.orderId)||orderId&&orderId!==data.orderId)return stop()
+     orderId=data.orderId
+   }
+   if(data.state==='done'&&orderId&&!Object.hasOwn(statuses,data.status))return stop()
+   if(data.state!=='pending')return finish(data,changed)
+   if(!api?.serverTools)return stop()
+   show(data,result._meta?.achoo)
+ }
+ window.addEventListener('message',e=>{
+   const m=e.data
+   if(e.source!==window.parent||window.parent===window||m?.jsonrpc!=='2.0'||(peer&&e.origin!==peer))return
+   if(m.id===1&&!api&&state==='loading'&&m.result?.hostCapabilities){
+     if(typeof e.origin!=='string'||!/^(?:https?:\/\/|app:\/\/)[^\s/]+$/.test(e.origin))return stop()
+     peer=e.origin
+     api=m.result.hostCapabilities
+     const theme=m.result.hostContext?.theme
+     if(theme==='light'||theme==='dark')document.documentElement.style.colorScheme=theme
+     send('ui/notifications/initialized',{});resize()
+   }else if(api&&!initial&&state==='loading'&&m.method==='ui/notifications/tool-result'){
+     initial=true;clearTimeout(wait);render(m.params,false)
+   }else if(state==='sending'&&activeId!==undefined&&m.id===activeId){
+     activeId=undefined;clearTimeout(wait)
+     lockedUntil=Date.now()+400
+     if(m.error)stop()
+     else render(m.result,true)
+   }else if(infoId!==undefined&&m.id===infoId){
+     infoId=undefined;clearTimeout(wait)
+     if(m.error||m.result?.isError)notice.textContent=orderId?'未同步聊天，请只查原单。':'设置已保存，未同步到聊天。'
+   }
+ })
+ if(typeof ResizeObserver==='function')new ResizeObserver(resize).observe(document.body)
+ wait=setTimeout(stop,40000)
+ if(window.parent!==window)send('ui/initialize',{appInfo:{name:'achoo-engine',version:'1.6.0'},appCapabilities:{},protocolVersion:'2026-01-26'},1)
+})()
+</script>
+</body>
+</html>

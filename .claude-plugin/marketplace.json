@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "achoo-engine",
-      "description": "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。",
+      "description": "当前仅支持查询、取片及按本人要求撤单，不能制作或开通自动授权。",
       "source": "./plugins/achoo-engine"
     }
   ]
