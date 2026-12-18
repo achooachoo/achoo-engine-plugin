@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "achoo-engine",
-      "description": "用文字或图片制作视频。本人点卡确认方案与点数，完成后将成片保存到本机。",
+      "description": "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。",
       "source": "./plugins/achoo-engine"
     }
   ]

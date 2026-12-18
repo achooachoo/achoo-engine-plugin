@@ -1,4 +1,5 @@
 import {setTimeout as delay} from 'node:timers/promises'
+import {bound,cardMode,pairing,pluginVersion} from './cards.mjs'
 import {validRelease,verifyCore} from './core.mjs'
 
 export const runtimes=Object.freeze(['codex','codex-cli','codex-plugin','claude-desktop','claude-code','cursor',
@@ -14,7 +15,8 @@ const ticket=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s)
 const keys=(obj,fields)=>obj&&Object.getPrototypeOf(obj)===Object.prototype&&
   Object.keys(obj).length===fields.length&&fields.every(k=>Object.hasOwn(obj,k))
 const grantKeys=['appId','token','deviceId','expiresAt']
-const same=(row,grant)=>row&&grantKeys.every(k=>row[k]===grant[k])
+const local=['cardMode','cardHost','cardKey']
+const same=(row,grant)=>row&&[...grantKeys,...local].every(k=>row[k]===grant[k])
 class Refusal extends Error {
   constructor(code){super(code);this.code=code}
 }
@@ -69,7 +71,8 @@ export function createAccess({release,platform}){
     const appId=checked(runtime)
     const row=await platform.vault.get(runtime)
     if(row==null)return {state:'unbound',appId}
-    check(keys(row,['runtime',...grantKeys])&&row.runtime===runtime,'INVALID_GRANT')
+    check(row.runtime===runtime&&(keys(row,['runtime',...grantKeys])||
+      keys(row,['runtime',...grantKeys,...local])&&bound(row)),'INVALID_GRANT')
     return {state:fresh(row,appId)?'ready':'expired',appId,expiresAt:row.expiresAt,row:{...row}}
   }
   async function post(path,body,signal,token){
@@ -81,8 +84,9 @@ export function createAccess({release,platform}){
     signal?.throwIfAborted()
     return response(r,!!token)
   }
-  async function approval(runtime,signal,announce){
-    const start=await post('start',{runtime},signal)
+  async function approval(runtime,signal,announce,claim){
+    const pair=claim?pairing():null
+    const start=await post('start',pair?{runtime,...pair.start}:{runtime,pluginVersion},signal)
     check(keys(start,['id','deviceCode','userCode','expiresAt','interval'])&&uuid(start.id)&&
       ticket(start.deviceCode)&&typeof start.userCode==='string'&&/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(start.userCode)&&start.interval===5)
     const {id,deviceCode,userCode,expiresAt}=start
@@ -99,8 +103,11 @@ export function createAccess({release,platform}){
       check(Date.now()<end,'EXPIRED')
       const result=await post('poll',{id,deviceCode},signal)
       if(result?.state==='approved'){
-        check(keys(result,['state','grant'])&&keys(result.grant,grantKeys)&&result.grant.token!==deviceCode)
-        return result.grant
+        const grant=result.grant
+        check(keys(result,['state','grant'])&&grant&&grant.token!==deviceCode)
+        if(keys(grant,grantKeys))return grant
+        check(pair&&keys(grant,[...grantKeys,'cardMode'])&&grant.cardMode===cardMode)
+        return {...grant,...pair.local}
       }
       check(keys(result,['state']))
       check(result.state!=='denied','DENIED')
@@ -118,25 +125,33 @@ export function createAccess({release,platform}){
     check(fresh(row,appFor(row.runtime)),'EXPIRED')
     check(await platform.cache.install(bytes)===true&&await platform.cache.inspect()===true,'CORE_FAILED')
   }
-  async function connect(runtime,{signal,announce=()=>{}}={}){
+  async function connect(runtime,{signal,announce=()=>{},claim=false}={}){
     return locked(runtime,async appId=>{
+      check(!claim||runtime==='codex-plugin')
       const current=await load(runtime)
-      const existing=current.state==='ready'
-      const row=existing?current.row:{...await approval(runtime,signal,announce),runtime}
+      const retain=current.state==='ready'
+      const existing=retain&&(!claim||bound(current.row))
+      const row=existing?current.row:{...await approval(runtime,signal,announce,claim),runtime}
+      if(retain&&!existing&&!bound(row))return {state:'basic',appId}
       check(fresh(row,appId),'EXPIRED')
       if(!existing||!await platform.cache.inspect()){
-        try{await install(row,signal)}
-        catch(e){
-          if(existing&&e.code==='UNAUTHORIZED')await platform.vault.remove(runtime)
-          throw e
-        }
+        await install(row,signal)
       }
       signal?.throwIfAborted()
       check(fresh(row,appId),'EXPIRED')
-      if(!existing)await platform.vault.put(runtime,row)
-      const {row:saved,...info}=await load(runtime)
-      check(info.state==='ready'&&same(saved,row),'VAULT_FAILED')
-      return info
+      try{
+        if(!existing)await platform.vault.put(runtime,row)
+        const {row:saved,...info}=await load(runtime)
+        signal?.throwIfAborted()
+        check(info.state==='ready'&&same(saved,row),'VAULT_FAILED')
+        return claim&&!bound(saved)?{state:'basic',appId}:info
+      }catch(e){
+        if(!existing){
+          if(current.row)await platform.vault.put(runtime,current.row)
+          else await platform.vault.remove(runtime)
+        }
+        throw e
+      }
     })
   }
   return {

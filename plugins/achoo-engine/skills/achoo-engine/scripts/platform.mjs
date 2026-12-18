@@ -17,13 +17,20 @@ function fail(code='PLATFORM'){throw Object.assign(Error(code),{code})}
 function need(ok){if(!ok)fail()}
 const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){fail(e?.code==='EADDRINUSE'?'BUSY':'PLATFORM')}}
 
-// 设备端只有三个 POST 目的地。URL、头和正文都由已核字段重新构造。
+import {bound,validRequest,validStart,pluginVersion} from './cards.mjs'
+// 设备端只有四个 POST 目的地。URL、头和正文都由已核字段重新构造。
 async function post(maximum,{url,method,headers,body,redirect,credentials,signal}){
   need(method==='POST'&&redirect==='error'&&credentials==='omit'&&headers?.['content-type']==='application/json')
-  const prefix=base+'api/plugin-',core=url===prefix+'core'
+  const prefix=base+'api/plugin-',core=url===prefix+'core',card=url===prefix+'card'
   const h={'content-type':'application/json',connection:'close'}
   let payload
-  if(core){
+  if(card){
+    need(exact(headers,'content-type','authorization')&&typeof headers.authorization==='string'&&
+      /^Bearer [A-Za-z0-9_-]{43}$/.test(headers.authorization))
+    need(validRequest(body))
+    h.authorization=headers.authorization
+    payload={...body}
+  }else if(core){
     need(exact(headers,'content-type','authorization')&&typeof headers.authorization==='string'&&
       /^Bearer [A-Za-z0-9_-]{43}$/.test(headers.authorization))
     need(exact(body,'appId')&&runtimes.some(r=>appFor(r)===body.appId))
@@ -31,15 +38,18 @@ async function post(maximum,{url,method,headers,body,redirect,credentials,signal
     payload={appId:body.appId}
   }else{
     need(exact(headers,'content-type'))
-    if(url===prefix+'start'){
-      need(exact(body,'runtime')&&appFor(body.runtime))
-      payload={runtime:body.runtime}
+    if(url===prefix+'start'&&validStart(body)){
+      payload={...body}
+    }else if(url===prefix+'start'){
+      need(exact(body,'runtime','pluginVersion')&&body.pluginVersion===pluginVersion&&appFor(body.runtime))
+      payload={runtime:body.runtime,pluginVersion}
     }else{
       need(url===prefix+'poll'&&exact(body,'id','deviceCode')&&uuid(body.id)&&ticket(body.deviceCode))
       payload={id:body.id,deviceCode:body.deviceCode}
     }
   }
   const data=Buffer.from(JSON.stringify(payload))
+  need(data.length<=16384)
   h['content-length']=data.length
   const timeout=AbortSignal.timeout(30000)
   const res=await new Promise((resolve,reject)=>{
@@ -54,7 +64,7 @@ async function post(maximum,{url,method,headers,body,redirect,credentials,signal
     if(status>=400&&status<=599)return {status,headers:{},body:null}
     need(status===200&&!all.location&&!all['set-cookie']&&!all['content-range']&&!all['content-encoding']&&
       all['content-type']?.length===1&&(!all['content-length']||all['content-length'].length===1))
-    const type=res.headers['content-type'],length=res.headers['content-length'],limit=core?maximum:16384
+    const type=res.headers['content-type'],length=res.headers['content-length'],limit=core?maximum:card?65536:16384
     need(core?type==='application/octet-stream':/^application\/json(?:;\s*charset=utf-8)?$/i.test(type))
     need(!length||Number(length)<=limit)
     let size=0
@@ -201,7 +211,8 @@ async function systemSlot(runtime,action,data){
   if(action==='get')return r.text
 }
 function validate(runtime,row){
-  need(appFor(runtime)&&exact(row,'runtime','appId','deviceId','expiresAt','token')&&row.runtime===runtime&&
+  need(appFor(runtime)&&(exact(row,'runtime','appId','deviceId','expiresAt','token')||
+    exact(row,'runtime','appId','deviceId','expiresAt','token','cardMode','cardHost','cardKey')&&bound(row))&&row.runtime===runtime&&
     row.appId===appFor(runtime)&&uuid(row.deviceId)&&ticket(row.token)&&typeof row.expiresAt==='string'&&
     new Date(row.expiresAt).toISOString()===row.expiresAt)
   return row

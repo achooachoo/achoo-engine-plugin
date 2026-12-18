@@ -1,7 +1,7 @@
 interface:
   display_name: "Achoo Engine"
-  short_description: "由本人在网页上选档和确认点数，用文字或图片制作视频并取回成片。"
+  short_description: "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。"
   icon_small: "./assets/icon.png"
   icon_large: "./assets/icon.png"
   brand_color: "#FFC72C"
-  default_prompt: "请用 $achoo-engine 检查连接，帮我把视频需求整理成方案，把制作确认卡发给我本人核对，不代点。"
+  default_prompt: "请用 $achoo-engine 帮我制作一段视频，先查看余额和可用档位。"
