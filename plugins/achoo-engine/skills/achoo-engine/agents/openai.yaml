@@ -1,6 +1,6 @@
 interface:
   display_name: "Achoo Engine"
-  short_description: "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。"
+  short_description: "用文字或图片生成视频，可按档位搭配参考音频，在聊天中核对方案、设置自动额度并取回成片。"
   icon_small: "./assets/icon.png"
   icon_large: "./assets/icon.png"
   brand_color: "#FFC72C"

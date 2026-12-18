@@ -1,6 +1,6 @@
 # H3 写作示例
 
-按图片的用途选例子。六例都可以选快速 G20、均衡 A0 或高质量 D20，示例档位只演示一次选择。换档不改正文结构。以下为虚构创作，图片条件是演示假设，尚未据此出片。实际写作时，替换成用户真正给出的素材和要求。每段代码块是一份独立的 `prompt`。标题、图号说明、规格、围栏和中文预览留在稿外。所有例子均按 24 帧/秒编排。
+按素材用途选例子。01–06 不用录音，按图片用途选格式。07–09 演示录音用途和写法。快速 G20、均衡 A0、高质量 D20 均按当次 `reference_audio` 的 `tiers`、工具支持和账号权限选用。快速档可用时，提醒用户节奏还原不稳，可能漏响或多响，尊重用户选择，不擅自换档。这些示例表达创作目标，不能当作模型原厂承诺。实际写作时，按用户给出的素材和要求替换例中假设。每段代码块是一份独立的 `prompt`。标题、图号说明、规格、围栏和中文预览留在稿外。所有例子均按 24 帧/秒编排。
 
 **先看 02 和 05。** 同一张师傅照片，要求“从这里开始”就延续她手上的动作，要求“换地方，还是她”就只保留约定特征。换场景无需把原工作间也带去。没有第二张灯笼图，就不能编造 `<Picture 2>`。
 
@@ -146,3 +146,124 @@ N/A
 ```
 
 **写法**　同一把壶的两种视角只定义一个主体。开头和结尾由额外帧图约束，正文不虚构图 3 或图 4。若首图已握壶、尾图无人手，要写清松手和退出方向。
+
+## 07　整轨复用 · 灯跟着录音亮
+
+**用户想看**　照图里这台提示器拍，整条用我给的铃声录音。响就亮，安静就熄，不要添音乐或其他声音。
+
+**素材与规格**　1 张普通参考图，提供奶白机身和中央琥珀灯。1 份与成片时长相符的 PCM16 WAV，含开头、间隙和结尾的静音。图和音频分别从 1 编号。124 帧，约 5.17 秒。没有单独指定首尾帧。
+
+**给用户看**　固定拍提示器正面，尽量保留录音里的起音、余响和停顿，让灯随铃声渐暗，最后停在熄灯的画面。原声还原度需要试听确认。
+
+```text
+subject_definitions:
+<Subject 1> is the cream electronic chime in <Picture 1>, with a rounded rectangular case and a circular amber indicator in the center of its front panel.
+<Audio 1> is the complete original recording of the chime, including the quiet intervals.
+
+summary:
+[reference generation + audio reuse] A steady close shot shows <Subject 1> lighting up in time with its own sound. The entire recording in <Audio 1> plays once as the complete soundtrack.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - The cream case, rounded corners, front proportions and central amber lens retain their appearance.
+<Audio 1>: fully_copy - The entire original signal supplies the final soundtrack, preserving the pitch, timing, duration and decay of every sound and the silence between sounds.
+
+detailed_description:
+A clean studio product shot uses a restrained palette of deep navy, warm cream and amber. Soft frontal light reveals the shape of the case while keeping the surface of the indicator easy to see.
+[Shot 1] The camera looks straight at <Subject 1>, a small electronic chime with a smooth cream case and rounded corners. Its face sits square to the lens against a plain navy background. The whole outline is visible with space around every edge. The round amber indicator occupies the center of the face. In the opening quiet its surface has a muted honey color, with a small reflection along the upper rim. The camera holds this framing and focus throughout the shot.
+
+The complete signal from <Audio 1> plays from the beginning of the shot at its original speed. The sound comes directly from <Subject 1>. The tone has the exact pitch and tonal color of the recording, with the same clear onset and the same ringing tail. Its first audible attack coincides with the amber lens lighting up from within. Light spreads evenly across the circular surface, bringing out a translucent golden center and a darker edge. A faint warm reflection falls on the cream panel immediately around the lens. The rest of the case stays still and the background holds its original shade.
+
+As the sound rings out, the light follows the audible envelope. The center is brightest at the attack and gradually loses intensity as the tone decays. When the sound dies away, the glass settles back to its unlit honey color. The quiet interval remains visible as a steady hold on the resting indicator. Each new attack in the recording produces a distinct fresh pulse in that same lens. The spacing of the pulses follows the natural gaps in the original recording. Each glow lasts for the sound that produced it. The circular outline stays sharply defined through every change in brightness.
+
+The last audible tone trails away at its own pace. The amber light fades with it, and the small reflection on the surrounding panel disappears. The final quiet portion of the recording plays over the stationary chime. The shot ends with the unlit lens still clearly visible in the soft studio light.
+
+overall_soundscape:
+The complete audio from <Audio 1> is copied unchanged as the sole sound in the scene, from the opening silence through the final decay and trailing silence.
+
+non_diegetic_music:
+N/A
+```
+
+**写法**　`fully_copy` 只用于一整份录音充当全部最终声音。想在铃声下加雨声时，改用 `partially_copy`，并把新声层写清。复用是目标。需精确保留原波形时，应另行核对原声和后期处理需求。
+
+## 08　借音色和风格 · 让提示器另奏一段
+
+**用户想看**　同一台提示器。保留样音的音色、起音和余韵，换成均匀的新节奏，不使用录音原声。
+
+**素材与规格**　同例 07 的普通图与 1 段铃声样音，124 帧，约 5.17 秒。
+
+**给用户看**　目标是借铃声的质感，换成均匀的节奏，让灯随新声闪动。音色能保留多少、节奏能否换掉，都要听成片确认。
+
+```text
+subject_definitions:
+<Subject 1> is the cream electronic chime in <Picture 1>, with rounded corners and a circular amber indicator centered on its front panel.
+<Audio 1> is the reference for the tonal color, register, attack and ringing quality of the chime.
+
+summary:
+[reference generation + audio reference] In a steady close shot, <Subject 1> plays a newly performed, evenly spaced pattern. Its sound takes its timbre and style from <Audio 1>, while the amber indicator follows the new performance.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - Preserve the cream finish, rounded rectangular case and central amber lens.
+<Audio 1>: reference - Generate fresh chime sounds with the same characteristic register, balance of overtones, attack texture and decay as the reference. Give them a new regular rhythm independent of the recording. Do not copy the recorded signal.
+
+detailed_description:
+A clean studio product shot presents the chime in soft light against a deep navy field. Warm cream and amber stand out against the dark background, with a small steady highlight on the curved surface of the lens.
+[Shot 1] The camera looks straight at <Subject 1>, a compact electronic chime with a smooth cream front panel and softly rounded corners. The entire case sits in clear view with space around its edges. The circular amber indicator occupies the center of the panel. In the opening stillness its glass has a muted honey color. The camera holds the same framing and focus as the chime begins to play.
+
+A fresh sequence of electronic chime tones comes directly from <Subject 1>. The performance draws on the sound of <Audio 1> for its distinctive tone color. The body of each new tone sits in the same register as the reference, with a similar balance between the main tone and the finer ringing overtones. The way the sound rises from silence has the same texture as the reference attack. The resonance that follows softens in the same characteristic way as the sound in the reference.
+
+The new performance has a gentle, regular pulse. Equal spaces separate the onsets, giving the sequence a steady pace of its own. Each tone has room to ring out and settle into quiet before the next begins. The amber indicator brightens at the instant the new sound begins, with a warm glow spreading across the circular lens. At the strongest part of the sound a faint reflection appears on the surrounding cream panel. As the resonance diminishes, that reflection recedes and the light softens back to its resting state. The case itself remains still. The even lighting on the background makes each change in the amber center easy to see.
+
+As the last freshly sounded tone fades, the indicator returns to its unlit honey color. The rim stays sharply defined, and the rest of the front panel gradually loses the warm reflected light. The final trace of resonance dies away into silence. The camera keeps the whole device in view for a brief quiet hold, with the small highlight still visible on the glass.
+
+overall_soundscape:
+The only audible layer is a newly generated performance by the electronic chime. Its sound character follows <Audio 1> by reference alone. Clear silence separates the ringing tails from the next attacks.
+
+non_diegetic_music:
+N/A
+```
+
+**写法**　图和录音相同，用户要的声音关系变了。这里用 `audio reference` 和 `reference`，说明借哪些特征、改哪些特征。动作跟随新声，不能同时写“逐拍照搬原音轨”。这是风格意图，不能保证音色一致或完全没有原录音的声音。
+
+## 09　多段顺接 · 最后一段只取开头
+
+**用户想看**　提示器依次响起三段录音。前两段从头播到尾，停顿照留。第三段只听开头那声铃，余响过后安静收尾。
+
+**素材与规格**　同例 07 的普通图。3 份 PCM16 WAV 依次登记，每份 2 秒，参考音频合计 6 秒。第三份开头的铃在 1.17 秒内已响完，目标是略过后续声音。124 帧，成片约 5.17 秒。
+
+**给用户看**　从头到尾不切镜。计划在 2.00 秒接第二段，4.00 秒转入第三段的开头。最后只想留开头那声铃。即使顺序正确，也可能多响一声。若必须只响这一声，请先提供只含目标声、有权使用且符合时长要求的片段。
+
+```text
+subject_definitions:
+<Subject 1> is the cream electronic chime in <Picture 1>, with rounded corners and a circular amber indicator centered on the front panel.
+<Audio 1> supplies the opening portion of the chime soundtrack.
+<Audio 2> supplies the middle portion of the same soundtrack.
+<Audio 3> supplies the opening ring of its recording for the final portion of the shot.
+
+summary:
+[reference generation + audio reuse] A steady product shot shows <Subject 1> glowing in sync with a sequence of original chime recordings. Play <Audio 1> in full, then <Audio 2> in full, then just the opening ring from <Audio 3>.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - Keep the cream case, its rounded profile and the centered amber lens.
+<Audio 1>: partially_copy - Copy the whole recording into the opening two seconds of the soundtrack, including its quiet intervals.
+<Audio 2>: partially_copy - Copy the whole recording into the next two seconds, preserving its original timing and pauses.
+<Audio 3>: partially_copy - Use only the opening ring with its natural onset and decay, starting the recording four seconds into the shot. Keep the rest of the shot silent once this ring fades.
+
+detailed_description:
+A clean studio product shot uses a restrained palette of deep navy, warm cream and amber. Soft frontal light reveals the contours of the case and the glass surface of the indicator.
+[Shot 1] The camera looks straight at <Subject 1>, a small electronic chime with a smooth cream front and gently rounded corners. The case sits square to the lens against a plain navy background. Its outline is fully visible. The circular amber indicator lies in the middle of the panel, with a small reflection near the upper rim and a translucent honey color when at rest. Framing, exposure and focus stay fixed throughout the shot.
+
+The soundtrack starts with <Audio 1> at its original speed, copied from the very beginning of that recording. The sound seems to come from the chime itself. The amber center lights up at each audible attack. A soft warm glow reaches the cream surface immediately around the rim, then retreats as the ringing dies away. The light follows the actual duration of each sound. During the pauses in the recording the indicator settles back to its resting color. The full opening recording plays through to its end, including any trailing quiet.
+
+At two seconds, <Audio 2> begins at its own starting point. The sound now has the exact tonal character, pitch and spacing of this recording. The light continues to follow the audible signal, picking up the new pattern as it occurs. Every quiet gap in the recording remains audible as silence and visible as a resting lens. The case remains stationary and the camera holds the same view as the recording plays through its final moment.
+
+At four seconds the soundtrack switches cleanly to the beginning of <Audio 3>. Its leading quiet is preserved. The opening ring of this recording sounds clearly with its own attack, pitch and ringing tail. The amber lens brightens with the onset and dims smoothly with the tail. As soon as this ring dies away, the soundtrack settles into silence for the remainder of the shot. The panel stays still, the warm reflection around the lens disappears, and the final frame holds on the unlit indicator.
+
+overall_soundscape:
+The sole sound is the chime. The copied recordings play consecutively in the order <Audio 1>, <Audio 2>, then the opening ring of <Audio 3>. Each occupies its own interval with clean joins and the original pauses intact.
+
+non_diegetic_music:
+N/A
+```
+
+**写法**　三个标签依次对应三份完整输入。前两份虽各自播完，也只占最终音轨的一部分，所以三项均用 `partially_copy`。在同一镜里写目标接点，不额外切镜。第三份按完整 2 秒计，不能把 1.17 秒的短片段单独作为输入，也不擅自裁剪、补静音或改写原件。逐段核听顺序、停顿与末响。精确剪辑需另行处理。

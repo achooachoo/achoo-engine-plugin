@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "achoo-engine",
-  "version": "1.4.0",
-  "description": "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。",
+  "version": "1.5.0",
+  "description": "用文字或图片生成视频，可按档位搭配参考音频，在聊天中核对方案、设置自动额度并取回成片。",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Achoo Engine",
-        "shortDescription": "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。",
+        "shortDescription": "用文字或图片生成视频，可按档位搭配参考音频，在聊天中核对方案、设置自动额度并取回成片。",
         "brandColor": "#FFC72C",
         "composerIcon": "./skills/achoo-engine/assets/icon.png",
         "logo": "./skills/achoo-engine/assets/icon.png"

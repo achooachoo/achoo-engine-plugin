@@ -131,7 +131,7 @@ export function createAccess({release,platform}){
       check(!claim||runtime==='codex-plugin')
       const current=await load(runtime)
       const retain=current.state==='ready'
-      const existing=retain&&current.row.pluginVersion===pluginVersion&&(!claim||bound(current.row))
+      const existing=retain&&(current.row.pluginVersion===pluginVersion&&(!claim||bound(current.row))||!await platform.cache.inspect())
       const row=existing?current.row:{...await approval(runtime,signal,announce,claim),runtime,pluginVersion}
       if(retain&&!existing&&(claim||bound(current.row))&&!bound(row))return {state:'basic',appId}
       check(fresh(row,appId),'EXPIRED')
@@ -145,7 +145,7 @@ export function createAccess({release,platform}){
         const {row:saved,...info}=await load(runtime)
         signal?.throwIfAborted()
         check(info.state==='ready'&&same(saved,row),'VAULT_FAILED')
-        return claim&&!bound(saved)?{state:'basic',appId}:info
+        return claim&&(saved.pluginVersion!==pluginVersion||!bound(saved))?{state:'basic',appId}:info
       }catch(e){
         if(!existing){
           if(current.row)await platform.vault.put(runtime,current.row)

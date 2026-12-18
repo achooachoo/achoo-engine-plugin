@@ -25,6 +25,33 @@ function quoted(text){
 const beijing=ms=>new Intl.DateTimeFormat('sv-SE',{
   timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'
 }).format(new Date(ms))+' 北京时间'
+function inputs(images){
+  check(Array.isArray(images)&&images.length<=12)
+  const pictures=[],clips=[]
+  let ticks=0
+  for(const item of images){
+    check(object(item))
+    if(item.role==='audio'){
+      const {sampleRate,frames}=item
+      check(exact(item,'role','sampleRate','frames')&&[16000,22050,24000,32000,44100,48000].includes(sampleRate))
+      check(Number.isSafeInteger(frames)&&frames>=2*sampleRate&&frames<=15*sampleRate)
+      const length=frames*(14112000/sampleRate)
+      ticks+=length
+      clips.push(length)
+    }else{
+      check(!clips.length&&exact(item,'role')&&typeof item.role==='string'&&Object.hasOwn(roles,item.role))
+      pictures.push(item)
+    }
+  }
+  check(pictures.length<=11)
+  if(!clips.length)return {pictures,lines:[]}
+  const count=r=>pictures.filter(p=>p.role===r).length
+  check(count('first')<=1&&count('last')<=1&&count('reference')>=1&&count('reference')<=9)
+  check(clips.length<=3&&ticks<=15*14112000)
+  const seconds=t=>(t*1000%14112000?'约 ':'')+Number((t/14112000).toFixed(3))+' 秒'
+  const parts=clips.map(seconds).join('、')
+  return {pictures,lines:['参考音频　'+clips.length+' 段 · '+parts+' · 合计 '+seconds(ticks)]}
+}
 function validate(c,orderId,appId){
   check(c.orderId===orderId&&c.appId===appId&&c.status==='needs_confirmation'&&
     typeof c.tierExplicit==='boolean'&&typeof c.needsChoice==='boolean'&&c.canApprove===!c.needsChoice&&
@@ -35,19 +62,20 @@ function validate(c,orderId,appId){
   check([width,height,frames,fps].every(n=>Number.isSafeInteger(n)&&n>0)&&
     (c.displayAspect===undefined||c.displayAspect==='9:16'&&width===768&&height===1344))
   check(c.quote.units===1&&c.quote.currency==='LOCAL_POINT'&&c.quote.realPayment===false&&validTime(c.quote.expiresAt))
-  check(Array.isArray(c.images)&&c.images.length<=11&&c.images.every(i=>exact(i,'role')&&Object.hasOwn(roles,i.role)))
+  inputs(c.images)
   check(!c.needsChoice||c.canChoose===true&&c.tiers.length>1)
   check(typeof c.prompt==='string'&&c.prompt.trim())
 }
 function describe(c,deadline){
   const {width,height,frames,fps}=c.spec
-  const images=c.images.map(({role},i)=>(i+1)+' '+roles[role]).join('、')||'无图'
+  const {pictures,lines}=inputs(c.images)
+  const images=pictures.map(({role},i)=>(i+1)+' '+roles[role]).join('、')||'无图'
   const aspect=c.displayAspect?'显示 '+c.displayAspect+' · ':''
   return [
     'Achoo Engine · Codex · 原单 '+c.orderId,
     '',
     '方案　'+quoted(c.prompt),
-    '用图　'+images,
+    '用图　'+images,...lines,
     '档位　'+tiers[c.tier]+(c.tiers.length===1?'（唯一兼容档）':''),
     '画面　'+aspect+'编码 '+width+' × '+height,
     '时长　约 '+(frames/fps).toFixed(2)+' 秒 · '+fps+' fps · '+frames+' 帧',
@@ -59,7 +87,7 @@ function describe(c,deadline){
   ].join('\n')
 }
 function stable(c){
-  return JSON.stringify([c.orderId,c.appId,c.prompt,c.images.map(i=>i.role),c.spec.width,c.spec.height,c.spec.frames,c.spec.fps,c.displayAspect])
+  return JSON.stringify([c.orderId,c.appId,c.prompt,c.images.map(i=>i.role==='audio'?[i.role,i.sampleRate,i.frames]:i.role),c.spec.width,c.spec.height,c.spec.frames,c.spec.fps,c.displayAspect])
 }
 export async function present({orderId,order,args,grant,current,platform,forms,signal,revoked}){
   check(uuid(orderId)&&bound(grant))

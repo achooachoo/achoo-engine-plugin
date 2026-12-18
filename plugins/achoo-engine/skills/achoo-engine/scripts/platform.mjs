@@ -19,7 +19,7 @@ const guard=fn=>async(...args)=>{try{return await fn(...args)}catch(e){fail(e?.c
 
 import {bound,validRequest,validStart,pluginVersion} from './cards.mjs'
 // 设备端只有四个 POST 目的地。URL、头和正文都由已核字段重新构造。
-async function post(maximum,{url,method,headers,body,redirect,credentials,signal}){
+async function post({bytes:maximum,sha256:coreSha256},{url,method,headers,body,redirect,credentials,signal}){
   need(method==='POST'&&redirect==='error'&&credentials==='omit'&&headers?.['content-type']==='application/json')
   const prefix=base+'api/plugin-',core=url===prefix+'core',card=url===prefix+'card'
   const h={'content-type':'application/json',connection:'close'}
@@ -28,6 +28,7 @@ async function post(maximum,{url,method,headers,body,redirect,credentials,signal
     need(exact(headers,'content-type','authorization')&&typeof headers.authorization==='string'&&
       /^Bearer [A-Za-z0-9_-]{43}$/.test(headers.authorization))
     need(validRequest(body))
+    h['x-achoo-audio']='sg17'
     h.authorization=headers.authorization
     payload={...body}
   }else if(core){
@@ -35,7 +36,7 @@ async function post(maximum,{url,method,headers,body,redirect,credentials,signal
       /^Bearer [A-Za-z0-9_-]{43}$/.test(headers.authorization))
     need(exact(body,'appId')&&runtimes.some(r=>appFor(r)===body.appId))
     h.authorization=headers.authorization
-    payload={appId:body.appId}
+    payload={appId:body.appId,coreSha256}
   }else{
     need(exact(headers,'content-type'))
     if(url===prefix+'start'&&validStart(body)){
@@ -242,7 +243,7 @@ export function createPlatform({release}){
     return root&&createCache({root,release:pin})
   }
   return {
-    request:guard(req=>post(pin.bytes,req)),openBrowser,lock:guard(lock),
+    request:guard(req=>post(pin,req)),openBrowser,lock:guard(lock),
     vault:{get:guard(get),put:guard(put),remove:guard(r=>systemSlot(r,'remove'))},
     cache:{
       install:guard(b=>cache(true).install(b)),inspect:guard(()=>cache(false)?.inspect()??false),
