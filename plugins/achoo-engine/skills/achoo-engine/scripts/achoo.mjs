@@ -10,7 +10,7 @@ const aliases=new Map([['Codex','codex'],['Codex CLI','codex-cli'],['Claude Desk
   ['Claude Code','claude-code'],['Cursor','cursor'],['OpenClaw','openclaw'],['Hermes','hermes'],
   ['CodeBuddy','codebuddy'],['WorkBuddy','workbuddy'],['Gemini CLI','gemini-cli'],['OpenCode','opencode']])
 const versions=['2025-11-25','2025-06-18','2025-03-26','2024-11-05']
-const card='仅用 achoo 服务。普通授权只供查询、撤单和取片。勿转其他服务或网页批准。首单和手动模式由本人点内嵌卡。仅在本人已开通的有效限额内、档位已明确时自动制作，返工仅跳过确认模式可自动。无组件时仍核原授权。禁止代点、文字授权和重发。'
+const card='仅用 achoo 服务。普通授权只供查询、撤单和取片。勿转其他服务或网页批准。首单和手动模式由本人点内嵌卡。仅在本人已开通的当日授权内、档位已明确时自动制作，返工仅跳过确认模式可自动。无组件时仍核原授权。禁止代点、文字授权和重发。'
 const instructions='Achoo Engine。用文字或图片生成视频。用户明确要求才调用 achoo_connect 或无参 achoo_preferences。登录、核号和额度由本人确认，勿索取凭据。先查余额和能力，按用途登记图片，定稿只交一次。'+card+'内嵌组件优先，私有回调仅供组件。聊天选项和文字只作引导。只查原单进度，完成后取回成片。'
 const states={
   basic:'本次只允许登录，未开通聊天卡。已有有效授权保持不变。',
@@ -101,7 +101,12 @@ async function privateSession(grant,folders,version){
     pending=null
     return true
   }}
-  const {token,appId,expiresAt,entry}=grant
+  // 仅缩短本地核心的运行窗口。在线验票始终用原票，绝不延长设备截止时间。
+  const {token,appId,entry}=grant
+  const real=Date.parse(grant.expiresAt),end=Math.min(real,Date.now()+86400000)
+  const expiresAt=new Date(end).toISOString()
+  const rotate=()=>end<real&&Date.now()>=end-600000
+  const invalid=()=>revoked&&(end===real||Date.now()<end)
   const stop=()=>{ended=true;pending?.reject(Error('CLOSED'))}
   const done=Promise.resolve(entry.run({token,appId,expiresAt,input,output,inbox:folders.inbox,outbox:folders.outbox,
     onUnauthorized:async()=>{revoked=true}})).then(stop,stop)
@@ -116,11 +121,11 @@ async function privateSession(grant,folders,version){
   const hello=await request(0,'initialize',{protocolVersion:version,capabilities:{},clientInfo:{name:'achoo-engine',version:'1.0.0'}})
   if(hello.result?.protocolVersion===version)input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
   else if(!revoked){await close();throw Error('INITIALIZE')}
-  return {grant,request,close,revoked:()=>revoked}
+  return {grant,request,close,rotate,invalid,revoked:()=>revoked}
 }
 
 
-const preferenceTool=localTool('achoo_preferences','仅在用户明确要求时打开个人设置。无参数。本人点手动即关闭自动额度，自动与跳过确认须选上限再单独启用。设置不扣点。',false)
+const preferenceTool=localTool('achoo_preferences','仅在用户明确要求时打开个人设置。无参数。本人点手动即关闭自动额度，自动与跳过确认须本人选择当日额度并单独启用，北京时间次日零点恢复手动。设置不扣点。',false)
 const reviewTool={name:'achoo_review',description:'用户明确要求重新核对原报价时，只提交原 orderId 展示个人聊天卡。不提交决定。'+card,
   inputSchema:{type:'object',additionalProperties:false,properties:{orderId:{type:'string'}},required:['orderId']}}
 const queries=['achoo_capabilities','achoo_balance','achoo_usage','achoo_status','achoo_delivery','achoo_cancel']
@@ -176,7 +181,7 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     visible.clear()
     if(!old)return
     await old.close()
-    if(old.revoked())await access.invalidate(runtime,old.grant)
+    if(old.invalid())await access.invalidate(runtime,old.grant)
     notice='unauthorized'
     await changed()
   }
@@ -186,7 +191,7 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     const announce=info=>first.resolve(prompt(runtime,info,claim))
     notice=null
     const done=access.connect(runtime,{announce,signal:controller.signal,claim}).then(
-      result=>result.state,failure).then(async state=>{
+      result=>!claim&&result.state==='ready'?'basic':result.state,failure).then(async state=>{
         notice=state
         pending=null
         first.resolve(states[state])
@@ -199,7 +204,7 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     const {method,id,params={}}=m
     const listing=method==='tools/list'
     const {grant}=session
-    const enabled=host&&bound(grant)
+    const enabled=host&&grant.pluginVersion===pluginVersion&&bound(grant)
     const args=params.arguments??{}
     const name=params.name
     if(!listing&&(!visible.has(name)||!object(args)||Object.keys(params).some(k=>!['name','arguments','_meta'].includes(k))))
@@ -207,7 +212,7 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     if(!listing&&name===preferenceTool.name){
       if(!enabled||Object.keys(args).length||params.arguments===null)return error(id,-32602,"Invalid params")
       return reply(id,await app.run({id,signal,current:()=>access.current(runtime,grant)},
-        ctx=>settings({grant,platform,...ctx})))
+        ctx=>settings({grant,platform,revoked:()=>access.invalidate(runtime,grant),...ctx})))
     }
     const review=!listing&&name===reviewTool.name
     const order=!listing&&name==='achoo_order'
@@ -225,6 +230,7 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     }
     if(listing){
       const list=catalog(answer.result.tools,enabled,claim)
+      if(!grant.pluginVersion&&!bound(grant)&&!list.some(t=>t.name===connect.name))list.push(connect)
       visible=new Set(list.map(t=>t.name))
       if(!enabled&&claim&&!notice)return reply(id,{tools:tools()})
       return reply(id,{tools:list})
@@ -239,7 +245,7 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     const orderId=review?args.orderId:response.result.orderId
     if(!uuid(orderId))return content(id,'原单号无法核实。停止操作，切勿重发。',true)
     return reply(id,await app.run({id,orderId,signal,current:()=>access.current(runtime,grant)},
-      ctx=>present({orderId,order:response?.result,args,grant,platform,...ctx})))
+      ctx=>present({orderId,order:response?.result,args,grant,platform,revoked:()=>access.invalidate(runtime,grant),...ctx})))
   }
   async function dispatch(m,signal){
     const {id,method,params={}}=m
@@ -285,17 +291,23 @@ async function serve(selected,{access,platform,input,output,formTimeout}){
     }
     if(session||state==='ready'){
       if(local){
-        const can=host&&bound(session?.grant??await access.open(runtime))
+        const row=session?.grant??await access.open(runtime)
+        const legacy=row.pluginVersion!==pluginVersion
+        const can=host&&!legacy&&bound(row)
         if(can)return content(id,states.ready)
-        if(params.name===connect.name&&claim){
+        if(params.name===connect.name&&(claim||legacy&&!bound(row))){
           if(session){await session.close();session=null;visible.clear()}
           return content(id,await begin())
         }
-        return content(id,(notice&&notice!=='ready'?states[notice]+' ':'')+paused)
+        const hint=legacy?'旧版连接仅保留原到期前的查询、撤单及取片。使用新版七天登录和当日授权，请本人在支持的客户端主动重新连接，不自动续期。':paused
+        return content(id,(notice&&notice!=='ready'?states[notice]+' ':'')+hint)
       }
-      if(!session){
-        if(!listing&&!offered.has(params.name))return error(id,-32602,'Refresh tools first')
-        const grant=await access.open(runtime)
+      if(!session||session.rotate()){
+        if(!listing&&!(session?visible:offered).has(params.name))return error(id,-32602,'Refresh tools first')
+        const old=session
+        if(old){session=null;await old.close()}
+        const grant=old?.grant??await access.open(runtime)
+        if(signal.aborted||!await access.current(runtime,grant))return content(id,states.unauthorized,true)
         session=await privateSession(grant,platform.folders(),version)
         if(!listing){
           await processTool({id:0,method:'tools/list'},signal)

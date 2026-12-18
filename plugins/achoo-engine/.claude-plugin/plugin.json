@@ -1,6 +1,6 @@
 {
   "name": "achoo-engine",
-  "version": "1.3.0+prompt.1",
+  "version": "1.4.0",
   "description": "用文字或图片生成视频，在聊天中核对方案、设置自动额度并取回成片。",
   "mcpServers": {
     "achoo": {

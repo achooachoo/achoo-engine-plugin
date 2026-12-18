@@ -211,8 +211,10 @@ async function systemSlot(runtime,action,data){
   if(action==='get')return r.text
 }
 function validate(runtime,row){
-  need(appFor(runtime)&&(exact(row,'runtime','appId','deviceId','expiresAt','token')||
-    exact(row,'runtime','appId','deviceId','expiresAt','token','cardMode','cardHost','cardKey')&&bound(row))&&row.runtime===runtime&&
+  const fields=['runtime','appId','deviceId','expiresAt','token']
+  if(row?.pluginVersion===pluginVersion)fields.push('pluginVersion')
+  need(appFor(runtime)&&(exact(row,...fields)||
+    exact(row,...fields,'cardMode','cardHost','cardKey')&&bound(row))&&row.runtime===runtime&&
     row.appId===appFor(runtime)&&uuid(row.deviceId)&&ticket(row.token)&&typeof row.expiresAt==='string'&&
     new Date(row.expiresAt).toISOString()===row.expiresAt)
   return row

@@ -16,7 +16,7 @@ const keys=(obj,fields)=>obj&&Object.getPrototypeOf(obj)===Object.prototype&&
   Object.keys(obj).length===fields.length&&fields.every(k=>Object.hasOwn(obj,k))
 const grantKeys=['appId','token','deviceId','expiresAt']
 const local=['cardMode','cardHost','cardKey']
-const same=(row,grant)=>row&&[...grantKeys,...local].every(k=>row[k]===grant[k])
+const same=(row,grant)=>row&&[...grantKeys,...local,'pluginVersion'].every(k=>row[k]===grant[k])
 class Refusal extends Error {
   constructor(code){super(code);this.code=code}
 }
@@ -34,7 +34,7 @@ function until(s,max){
 }
 function fresh(row,appId){
   check(row.appId===appId&&uuid(row.deviceId)&&ticket(row.token),'INVALID_GRANT')
-  return until(row.expiresAt,86400000)>Date.now()
+  return until(row.expiresAt,row.pluginVersion===pluginVersion?604800000:86400000)>Date.now()
 }
 function response(r,binary){
   if(r?.status===401||r?.status===403)throw new Refusal('UNAUTHORIZED')
@@ -71,8 +71,9 @@ export function createAccess({release,platform}){
     const appId=checked(runtime)
     const row=await platform.vault.get(runtime)
     if(row==null)return {state:'unbound',appId}
-    check(row.runtime===runtime&&(keys(row,['runtime',...grantKeys])||
-      keys(row,['runtime',...grantKeys,...local])&&bound(row)),'INVALID_GRANT')
+    const fields=['runtime',...grantKeys]
+    if(row.pluginVersion===pluginVersion)fields.push('pluginVersion')
+    check(row.runtime===runtime&&(keys(row,fields)||keys(row,[...fields,...local])&&bound(row)),'INVALID_GRANT')
     return {state:fresh(row,appId)?'ready':'expired',appId,expiresAt:row.expiresAt,row:{...row}}
   }
   async function post(path,body,signal,token){
@@ -130,9 +131,9 @@ export function createAccess({release,platform}){
       check(!claim||runtime==='codex-plugin')
       const current=await load(runtime)
       const retain=current.state==='ready'
-      const existing=retain&&(!claim||bound(current.row))
-      const row=existing?current.row:{...await approval(runtime,signal,announce,claim),runtime}
-      if(retain&&!existing&&!bound(row))return {state:'basic',appId}
+      const existing=retain&&current.row.pluginVersion===pluginVersion&&(!claim||bound(current.row))
+      const row=existing?current.row:{...await approval(runtime,signal,announce,claim),runtime,pluginVersion}
+      if(retain&&!existing&&(claim||bound(current.row))&&!bound(row))return {state:'basic',appId}
       check(fresh(row,appId),'EXPIRED')
       if(!existing||!await platform.cache.inspect()){
         await install(row,signal)

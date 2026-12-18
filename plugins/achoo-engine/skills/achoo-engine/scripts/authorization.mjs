@@ -3,7 +3,7 @@ const check=x=>{if(!x)throw Error('CARD_STOPPED')}
 const uuid=x=>typeof x==='string'&&/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(x)
 const exact=(o,names)=>o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===names.length&&names.every(k=>Object.hasOwn(o,k))
 const fresh=s=>typeof s==='string'&&Date.parse(s)>Date.now()&&new Date(s).toISOString()===s
-const modes=['manual','auto','skip'],titles=['手动','自动','跳过确认'],limits=[1,3,10]
+const modes=['manual','auto','skip'],titles=['手动','自动','跳过确认']
 const labels=['逐单点卡','限额内自动制作，返工逐单确认','限额内自动制作和返工']
 const settingsKeys='op mode cap minutes revision requestId deviceId timestamp'.split(' ')
 const orderKeys='op orderId confirmationId proof requestId tier maxUnits deviceId timestamp'.split(' ')
@@ -12,7 +12,7 @@ const keys=op=>op==='settings'||op==='save'?settingsKeys:op==='auto'?autoKeys:or
 
 
 export const cardMode='mcp-app'
-export const pluginVersion='1.3.0'
+export const pluginVersion='1.4.0'
 const runtime='codex-plugin',clientName='codex-mcp-client',clientVersion='0.179.0-alpha.5.1',protocolVersion='2025-06-18'
 const host=JSON.stringify([runtime,clientName,clientVersion,protocolVersion])
 const profile={clientName,clientVersion,protocolVersion,cardMode,pluginVersion}
@@ -52,7 +52,7 @@ export function validBody(b){
       !/^[\w-]{86}$/.test(b.signature)||Buffer.from(b.signature,'base64url').toString('base64url')!==b.signature)return false
   if(b.op==='settings')return b.mode+b.cap+b.minutes+b.revision===''
   if(b.op==='save')return uuid(b.revision)&&modes.includes(b.mode)&&(b.mode==='manual'?
-    b.cap+b.minutes==='':limits.some(n=>b.cap===String(n))&&b.minutes==='60')
+    b.cap+b.minutes==='':validLimit(b))
   if(!uuid(b.orderId))return false
   if(b.op==='review')return b.confirmationId+b.proof+b.tier+b.maxUnits===''
   if(!uuid(b.confirmationId)||!/^[a-f0-9]{64}$/.test(b.proof)||!['fast','balanced','quality'].includes(b.tier))return false
@@ -62,7 +62,7 @@ export function validBody(b){
 }
 export async function postCard(ctx,fields){
   const {current,grant,platform,signal}=ctx
-  check(await current()&&fresh(grant.expiresAt)&&bound(grant))
+  check(grant.pluginVersion==='1.4.0'&&await current()&&fresh(grant.expiresAt)&&bound(grant))
   signal.throwIfAborted()
   const f={...fields,deviceId:grant.deviceId,timestamp:String(Date.now()),requestId:randomUUID()}
   const names=keys(f.op)
@@ -76,62 +76,85 @@ export async function postCard(ctx,fields){
   const r=await platform.request({method:'POST',url:'https://engine.achooachoo.ai/portal/api/plugin-card',body,
     headers:{'content-type':'application/json',authorization:'Bearer '+grant.token},redirect:'error',credentials:'omit',signal})
   signal.throwIfAborted()
+  if(r.status===401)await ctx.revoked?.()
   check(r.status===200&&exact(r.body,['ok','result'])&&r.body.ok===true&&await current()&&fresh(grant.expiresAt))
   signal.throwIfAborted()
   return r.body.result
 }
-export function checkPreference(p,expiresAt){
-  check(exact(p,['mode','cap','spent','until','revision','manualRequired'])&&uuid(p.revision)&&
-    typeof p.manualRequired==='boolean'&&modes.includes(p.mode)&&Number.isSafeInteger(p.spent)&&p.spent>=0)
-  if(p.mode==='manual')check(p.cap===0&&p.spent===0&&p.until===null)
-  else check(limits.includes(p.cap)&&p.spent<p.cap&&fresh(p.until)&&Date.parse(p.until)<=
-    Math.min(Date.parse(expiresAt),Date.now()+3720000))
-  return p
-}
-const beijing=t=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date(t))+' 北京时间'
-function summary(p){
-  return titles[modes.indexOf(p.mode)]+(p.cap?' · 已用 '+p.spent+' / '+p.cap+' 点 · 至 '+beijing(p.until):' · 逐单确认')
-}
-export async function settings(ctx){
-  const {grant,forms,signal}=ctx
-  async function exchange(fields){
-    const result=await postCard(ctx,fields)
-    check(exact(result,['preference']))
-    return checkPreference(result.preference,grant.expiresAt)
+// 装入原有签名模块。只接受组件的单步选择，额度只在最后一步启用后发往服务端。
+function bindDaily({postCard,check,exact,uuid,fresh,modes,titles,labels,brand}){
+  const limits=['今天都跳过确认','10 点','自定义点数']
+  const number=s=>typeof s==='string'&&/^(?:[1-9]\d{0,5}|1000000)$/.test(s)
+  const local=t=>new Date(t+28800000).toISOString()
+  const day=t=>local(t).slice(0,10)
+  const cutoff=(t,expires)=>Math.min((Math.floor((t+28800000)/86400000)+1)*86400000-28800000,Date.parse(expires))
+  const show=t=>local(t).slice(0,19).replace('T',' ')+' 北京时间'
+  const validLimit=b=>(b.cap==='all'||number(b.cap))&&b.minutes===day(Date.now())&&b.minutes===day(Number(b.timestamp))
+
+  function checkPreference(p,expiresAt){
+    check(exact(p,['mode','cap','spent','until','revision','manualRequired'])&&uuid(p.revision)&&
+      typeof p.manualRequired==='boolean'&&modes.includes(p.mode)&&Number.isSafeInteger(p.spent)&&p.spent>=0&&p.spent<=1000000)
+    if(p.mode==='manual')check(p.cap===0&&p.spent===0&&p.until===null)
+    else check((p.cap==='all'||Number.isSafeInteger(p.cap)&&p.cap<=1000000&&p.spent<p.cap)&&
+      fresh(p.until)&&Date.parse(p.until)===cutoff(Date.now(),expiresAt))
+    return p
   }
-  const p=await exchange({op:'settings',mode:'',cap:'',minutes:'',revision:''})
-  const end=Math.min(Date.parse(grant.expiresAt),Date.now()+180000)
-  async function ask(message,buttons){
-    const index=await forms.ask('Achoo Engine · 本设备个人设置\n\n'+message,buttons,end,signal)
-    signal.throwIfAborted()
-    check(Number.isInteger(index)&&index>=0&&index<buttons.length&&Date.now()<end)
-    return index
+  function summary(p){
+    const mode=titles[modes.indexOf(p.mode)]
+    if(p.mode==='manual')return mode+' · 逐单确认'
+    return mode+' · 已用 '+p.spent+(p.cap==='all'?' 点 · 今日无额外上限':' / '+p.cap+' 点')+' · 至 '+show(Date.parse(p.until))
   }
-  const i=await ask('当前　'+summary(p)+'\n'+titles.map((title,j)=>title+'　'+labels[j]).join('\n')+
-    '\n\n点「手动」即生效，关闭本设备自动额度。设置不扣点，不取消已受理的订单。'+
-    '\n自动和跳过确认须先选上限，再由本人点启用。仅限视频制作，每单 1 测试点，无真实付款。',titles)
-  const mode=modes[i]
-  let cap='',minutes=''
-  if(mode!=='manual'){
-    const n=await ask('选择「'+titles[i]+'」本次累计上限。仅当前账号和设备，最长 60 分钟，设备到期或撤销即停止。每单 1 点，返工同价。',limits.map(x=>x+' 测试点'))
-    cap=String(limits[n])
-    minutes='60'
-    const terms=[
-      '用途　仅正式视频制作，每单 1 测试点，无真实付款。',
-      '上限　本次累计 '+cap+' 测试点。受理即占名额，取消、失败均不返还名额。开工预留，交付核销。',
-      mode==='skip'?'返工　仅同稿、图、规格和档位的已交付单，每链最多 3 次，共用上限。':'返工　仍须本人逐单确认。',
-      '例外　首单必须本人点卡。多档待选、资料不全或需本人声明时暂停。',
-      '期限　保存后 60 分钟内，最迟至设备票 '+beijing(grant.expiresAt)+' 到期，不自动续期。',
-      '范围　仅本账号、本设备，替换现授权。授权用完、过期回到手动，撤销设备即停止。'
-    ]
-    await ask(['当前　'+summary(p),'选择　'+titles[i]+' · '+labels[i],...terms,'本次点击不能复用。不取消已受理的订单。'].join('\n'),
-      ['启用'+titles[i]+' · 最多 '+cap+' 点'])
+
+  async function settings(ctx){
+    const {grant,forms,signal}=ctx
+    const start=Date.now(),today=day(start)
+    const until=cutoff(start,grant.expiresAt),end=Math.min(until,start+180000)
+    async function exchange(fields){
+      const result=await postCard(ctx,fields)
+      check(exact(result,['preference']))
+      return checkPreference(result.preference,grant.expiresAt)
+    }
+    const p=await exchange({op:'settings',mode:'',cap:'',minutes:'',revision:''})
+    async function ask(message,buttons){
+      check(Date.now()<end&&day(Date.now())===today)
+      const i=await forms.ask(brand+' · 本设备个人设置\n\n'+message,buttons,end,signal)
+      signal.throwIfAborted()
+      check(Date.now()<end&&day(Date.now())===today)
+      if(buttons===limits&&exact(i,['amount'])&&number(i.amount))return i.amount
+      check(Number.isInteger(i)&&i>=0&&i<buttons.length)
+      if(buttons!==limits)return i
+      check(i===0||i===1)
+      return i===0?'all':'10'
+    }
+    const i=await ask('当前　'+summary(p)+'\n'+titles.map((title,j)=>title+'　'+labels[j]).join('\n')+
+      '\n\n点「手动」立即关闭本设备自动授权。设置不扣点，不取消已受理订单。'+
+      '\n其他模式须选择当日额度并单独启用。首单仍由本人确认。',titles)
+    const mode=modes[i]
+    let cap='',minutes=''
+    if(mode!=='manual'){
+      const deadline='截止　'+show(until)+'。次日零点自动恢复手动，设备先到期则提前结束。'
+      const scope='仅当前登录账号和本设备。'+(mode==='auto'?'仅新作免确认，返工仍逐单确认。':'新作和合规返工均可免确认。')
+      cap=await ask('选择「'+titles[i]+'」的当日额度。'+scope+'\n'+deadline+
+        '\n“今天都跳过确认”不另限额，至少有 1 个可用点才可启用，后续加点也能使用。定额不能超过当前可用点数。',limits)
+      minutes=today
+      const terms=[
+        '当前　'+summary(p),'选择　'+titles[i]+' · '+scope,
+        cap==='all'?'上限　今天都跳过确认，不设额外点数上限。后续加点也能使用，可能用完所有可用点数。':'上限　本次累计 '+cap+' 点。受理占名额，取消或失败不补回名额。',
+        '费用　仅视频制作，每单 1 测试点，无真实付款。仍核对余额、预留和排队名额，不能透支。开工预留，交付核销。',
+        mode==='skip'?'返工　限已验片未达要求的同稿、图、规格和档位，每链最多 3 次，共用当日授权。':'返工　仍须本人逐单确认。',
+        '例外　首单必须本人点卡。多档待选、资料不全或需本人声明时暂停。',
+        deadline,'撤回　启用替换原授权。切回手动或撤销设备立即停止授权，不取消已受理订单。不自动续期。'
+      ]
+      await ask(terms.join('\n'),['启用'+titles[i]+(cap==='all'?' · 今日不限额':' · 最多 '+cap+' 点')])
+    }
+    check(Date.now()<end&&day(Date.now())===today)
+    const saved=await exchange({op:'save',mode,cap,minutes,revision:p.revision})
+    check(saved.revision!==p.revision&&saved.mode===mode&&saved.cap===(cap==='all'?'all':Number(cap)))
+    return '本设备设置已保存。'+summary(saved)
   }
-  check(Date.now()<end)
-  const saved=await exchange({op:'save',mode,cap,minutes,revision:p.revision})
-  check(saved.revision!==p.revision&&saved.mode===mode&&saved.cap===Number(cap))
-  return '本设备设置已保存。'+summary(saved)
+  return {settings,checkPreference,validLimit}
 }
+export const {settings,checkPreference,validLimit}=bindDaily({postCard,check,exact,uuid,fresh,modes,titles,labels,brand:'Achoo Engine'})
 export function automatic({order,original,card,parent,expiresAt}){
   const p=checkPreference(card.preference,expiresAt)
   if(!order||original.manualRequired||p.manualRequired||p.mode==='manual'||parent&&p.mode!=='skip')return false

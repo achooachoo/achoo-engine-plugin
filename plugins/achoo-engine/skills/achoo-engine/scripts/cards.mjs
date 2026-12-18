@@ -61,7 +61,7 @@ function describe(c,deadline){
 function stable(c){
   return JSON.stringify([c.orderId,c.appId,c.prompt,c.images.map(i=>i.role),c.spec.width,c.spec.height,c.spec.frames,c.spec.fps,c.displayAspect])
 }
-export async function present({orderId,order,args,grant,current,platform,forms,signal}){
+export async function present({orderId,order,args,grant,current,platform,forms,signal,revoked}){
   check(uuid(orderId)&&bound(grant))
   const {appId,expiresAt}=grant
   const parent=args.parentOrderId
@@ -70,7 +70,7 @@ export async function present({orderId,order,args,grant,current,platform,forms,s
     const fields={op,orderId,confirmationId:c?.confirmationId??'',proof:c?.proof??'',tier:selected,
       maxUnits:['approve','auto'].includes(op)?'1':''}
     if(op==='auto')Object.assign(fields,{revision:c.preference.revision,parentOrderId:parent??''})
-    const result=await postCard({current,grant,platform,signal},fields)
+    const result=await postCard({current,grant,platform,signal,revoked},fields)
     check(result.orderId===orderId&&result.appId===appId)
     return result
   }
