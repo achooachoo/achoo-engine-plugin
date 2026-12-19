@@ -1,0 +1,20 @@
+{
+  "name": "achoo-local",
+  "version": "2.0.0",
+  "description": "在本机选取图片和录音，规划并制作视频，核对点数、跟进原单、取回成片。",
+  "mcpServers": {
+    "achoo-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/main.mjs",
+        "serve",
+        "--profile",
+        "claude-code"
+      ]
+    }
+  },
+  "author": {
+    "name": "Achoo Engine"
+  }
+}

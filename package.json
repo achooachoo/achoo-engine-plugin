@@ -1,0 +1,25 @@
+{
+  "name": "achoo-local",
+  "version": "2.0.0",
+  "description": "Achoo Engine 本地视频插件。使用指定素材创作视频，查询原单进度并取回成片。",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0",
+    "dsh": ">=0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./dsh/host.mjs",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./dsh/locale/*.json",
+    "./icon": "./dsh/icon.svg"
+  },
+  "files": [
+    "dsh",
+    "plugins/achoo-local"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./dsh/cordis.patch.yml"
+    }
+  }
+}

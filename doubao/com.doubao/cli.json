@@ -1,0 +1,22 @@
+{
+  "connectors": {
+    "achoo-local": {
+      "install": {
+        "default": [
+          "npm install --global --ignore-scripts --no-audit --no-fund https://raw.githubusercontent.com/achooachoo/achoo-engine-plugin/main/distributions/achoo-local-cli-2.0.0.tgz"
+        ]
+      },
+      "statusMatchRegex": "\"connected\"\\s*:\\s*true\\b",
+      "auth": {
+        "default": [
+          "achoo-local auth"
+        ]
+      },
+      "status": {
+        "default": [
+          "achoo-local status"
+        ]
+      }
+    }
+  }
+}

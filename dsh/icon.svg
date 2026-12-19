@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Achoo Engine">
+  <rect width="64" height="64" rx="15" fill="#0a594c"/>
+  <path d="M11 48 26 15h9l15 33H11Z" fill="#d3f6e6"/>
+  <path d="M27 27v15l12-7.5Z" fill="#0a594c"/>
+  <circle cx="48" cy="18" r="5" fill="#ffd178"/>
+</svg>

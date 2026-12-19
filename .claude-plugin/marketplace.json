@@ -8,6 +8,12 @@
       "name": "achoo-engine",
       "description": "当前仅支持查询、取片及按本人要求撤单，不能制作或开通自动授权。",
       "source": "./plugins/achoo-engine"
+    },
+    {
+      "name": "achoo-local",
+      "description": "在本机选取图片和录音，规划并制作视频，核对点数、跟进原单、取回成片。",
+      "source": "./plugins/achoo-local"
     }
-  ]
+  ],
+  "description": "Achoo Engine 设备插件与通用本地视频创作插件。"
 }
