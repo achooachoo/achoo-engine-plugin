@@ -1,4 +1,5 @@
-import {uiEnabled,resource,decorate,receiptPage} from './runtime-ui.mjs'
+import {uiEnabled,resource,receiptPage,cardResource,cardPage} from './runtime-ui.mjs'
+import {acceptsTicket,attach,cardEntry,cardTools} from './runtime-cards.mjs'
 import {createService} from './runtime-service.mjs'
 import {accepts,catalog,instructions,isObject,runtimeVersion} from './runtime-tools.mjs'
 
@@ -64,6 +65,8 @@ async function serve(input,write,tools){
       if(typeof p.protocolVersion!=='string'||!isObject(p.capabilities)||
         typeof p.clientInfo?.name!=='string'||typeof p.clientInfo?.version!=='string')return write(invalid(id))
       const protocolVersion=legacy.includes(p.protocolVersion)?p.protocolVersion:legacy[0]
+      for(const ctrl of active.values())if(ctrl.interactive)ctrl.abort()
+      tools.resetCards()
       handshake={protocolVersion,capabilities:p.capabilities}
       tools.watch()
       return reply({protocolVersion,serverInfo,...initial(p.capabilities)})
@@ -75,24 +78,33 @@ async function serve(input,write,tools){
     if(method==='ping')return reply({})
     if(!current&&!handshake)return write(error(id,-32002,'Initialize first'))
     const app=uiEnabled(current?caps:handshake.capabilities)
-    if(app&&method==='resources/list')return p.cursor===undefined?reply({resources:[resource]}):write(invalid(id))
+    if(app&&method==='resources/list')return p.cursor===undefined?reply({resources:[cardResource]}):write(invalid(id))
     if(app&&method==='resources/templates/list')return reply({resourceTemplates:[]})
-    if(app&&method==='resources/read')return p.uri===resource.uri?reply({contents:[receiptPage()]}):write(invalid(id))
+    if(app&&method==='resources/read'){
+      if(p.uri===cardResource.uri)return reply({contents:[cardPage()]})
+      // 兼容宿主已缓存的 2.0.1 只读回执，不再主动推荐。
+      return p.uri===resource.uri?reply({contents:[receiptPage()]}):write(invalid(id))
+    }
     if(method==='tools/list'){
       tools.watch()
-      return p.cursor===undefined?reply({tools:app?catalog.map(decorate):catalog}):write(invalid(id))
+      return p.cursor===undefined?reply({tools:app?cardTools:catalog}):write(invalid(id))
     }
     if(method!=='tools/call')return write(error(id,-32601,'Method not found'))
     const {name,arguments:args={}}=p
-    if(!accepts(name,args)||Object.keys(p).some(k=>!['name','arguments','_meta'].includes(k)))return write(invalid(id))
+    const callback=name==='achoo_card'
+    const interactive=app&&(callback||cardEntry(name))
+    if(!(callback?app&&acceptsTicket(args):accepts(name,args))||
+      Object.keys(p).some(k=>!['name','arguments','_meta'].includes(k)))return write(invalid(id))
     if(active.size>=32)return write(error(id,-32000,'Too many pending requests'))
     tools.watch()
     const ctrl=new AbortController()
-    ctrl.interactive=['achoo_connect','achoo_preferences','achoo_asset','achoo_order','achoo_review','achoo_cancel'].includes(name)
+    ctrl.interactive=callback||['achoo_connect','achoo_preferences','achoo_asset','achoo_order','achoo_review','achoo_cancel'].includes(name)
     active.set(id,ctrl)
-    ctrl.done=tools.call(name,args,ctrl.signal,app).then(value=>{
+    ctrl.done=tools.call(name,args,ctrl.signal,app,interactive).then(result=>{
       if(ctrl.signal.aborted)return
+      const value=interactive?result.value:result
       const out={isError:value.ok===false,content:[{type:'text',text:JSON.stringify(value)}]}
+      if(interactive)attach(out,name,result.card)
       if(current||handshake.protocolVersion!=='2025-03-26')out.structuredContent=value
       reply(out)
     },()=>{if(!ctrl.signal.aborted)write(error(id,-32603,'Engine 未返回可核实的结果，请查原单。'))})

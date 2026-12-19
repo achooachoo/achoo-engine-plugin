@@ -57,6 +57,33 @@ function displayCard(c){
   return card
 }
 
+const exact=(value,keys)=>object(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k))
+const selection=(mode,cap)=>mode==='manual'?cap===0:
+  ['auto','skip'].includes(mode)&&(cap==='all'||positive(cap)&&cap<=1000000)
+
+// 只投影可展示的字段。保存时按原来的截止时间核对，重读不得给旧卡续期。
+function settingsView(data,grant,deadline=data.validUntil){
+  const {connectionId,expiresAt}=grant
+  const {chat,preference:p,available,validUntil}=data
+  check(exact(data,['preference','available','chat','validUntil'])&&exact(chat,['available','enabled','revision'])&&
+    exact(p,['revision','firstDone','mode','cap','spent','until']),'NETWORK')
+  check(chat.available===true&&chat.enabled===true&&chat.revision===grant.chat.revision,'PERMISSION')
+  const {revision,mode,cap,firstDone,spent,until}=p
+  const now=Date.now(),midnight=(Math.floor((now+28800000)/86400000)+1)*86400000-28800000
+  const limit=Math.min(midnight,Date.parse(expiresAt))
+  check(positive(validUntil)&&now<validUntil&&validUntil<=Math.min(now+300000,limit),'NETWORK')
+  check(uuid(revision)&&typeof firstDone==='boolean'&&Number.isSafeInteger(available)&&available>=0&&selection(mode,cap)&&
+    Number.isSafeInteger(spent)&&spent>=0&&spent<=1000000&&(firstDone||spent===0),'NETWORK')
+  if(mode==='manual')check(spent===0&&until===null,'NETWORK')
+  else check((cap==='all'||spent<cap)&&typeof until==='string'&&Date.parse(until)<=limit&&
+    Date.parse(until)>=validUntil&&new Date(until).toISOString()===until,'NETWORK')
+  check(now<deadline&&deadline<=validUntil,'VERSION_CHANGED')
+  const preference={firstDone,mode,cap,spent,until}
+  const binding=['achoo-settings-view-v1',connectionId,chat.revision,revision,preference,available,deadline]
+  const settingsId=createHash('sha256').update(JSON.stringify(binding)).digest('hex')
+  return {settingsId,validUntil:deadline,preference,available}
+}
+
 async function pair(keyId,onKeyId,login){
   const {signal}=login
   try{
@@ -238,6 +265,52 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
     check(cancel===undefined||cancel instanceof AbortSignal)
     return cancel?AbortSignal.any([signal,cancel]):signal
   }
+  async function readSettings(active,deadline){
+    check(!active.aborted,'CLOSED')
+    const session=await auth.acquire(false),current={session,active}
+    const grant=await state(current)
+    check(grant.chat?.enabled===true,'PERMISSION')
+    const data=await post('state',{action:'preferences'},current)
+    check(!active.aborted,'CLOSED')
+    const view=settingsView(data,grant,deadline)
+    return {view,grant,revision:data.preference.revision,session}
+  }
+  async function preferences(options){
+    return (await readSettings(chatSignal(options))).view
+  }
+
+  let saving=false
+  async function savePreferences(input,options){
+    check(!saving&&exact(input,['settingsId','mode','cap','validUntil','requestId']))
+    const {settingsId,mode,cap,validUntil,requestId}=input
+    check(digest(settingsId)&&selection(mode,cap)&&positive(validUntil)&&uuid(requestId))
+    check(validUntil>Date.now(),'VERSION_CHANGED')
+    const active=chatSignal(options)
+    saving=true
+    try{
+      const {view,grant,revision,session:first}=await readSettings(active,validUntil)
+      check(view.settingsId===settingsId,'VERSION_CHANGED')
+      check(view.available>=(cap==='all'?1:cap),'INSUFFICIENT_BALANCE')
+      const {connectionId,chat:{revision:chatRevision}}=grant
+      const session=await auth.acquire(false),current={session,active}
+      check(session.client===first.client&&session.keyId===first.keyId,'AUTH_REQUIRED')
+      const latest=await state(current)
+      check(latest.connectionId===connectionId&&latest.expiresAt===grant.expiresAt,'AUTH_REQUIRED')
+      check(latest.chat?.enabled===true&&latest.chat.revision===chatRevision,'PERMISSION')
+      check(!active.aborted,'CLOSED')
+      check(validUntil>Date.now(),'VERSION_CHANGED')
+      const data=['achoo-chat-settings-v1',connectionId,chatRevision,revision,mode,cap,validUntil,requestId]
+      const signature=session.sign(Buffer.from(JSON.stringify(data)))
+      const result=await post('approve',{action:'chat-settings',chatRevision,revision,mode,cap,validUntil,requestId,signature},current)
+      check(!active.aborted,'CLOSED')
+      const saved=settingsView(result,latest)
+      const p=saved.preference
+      check(result.preference.revision!==revision&&p.mode===mode&&p.cap===cap&&p.spent===0&&
+        p.firstDone===view.preference.firstDone,'NETWORK')
+      return saved
+    }finally{saving=false}
+  }
+
   async function readChat(orderId,active){
     check(uuid(orderId))
     check(!active.aborted,'CLOSED')
@@ -352,6 +425,6 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       return {orderId,status:result.status,confirmed:true}
     }finally{confirming.delete(orderId)}
   }
-  return {connect,state:()=>state(),confirm,chatReview,chatAct,functions:bridge.functions,call:bridge.call,
+  return {connect,state:()=>state(),confirm,chatReview,chatAct,preferences,savePreferences,functions:bridge.functions,call:bridge.call,
     upload,download,openPage,revoke:bridge.revoke,close:bridge.close}
 }
