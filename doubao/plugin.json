@@ -1,5 +1,5 @@
 {
   "name": "achoo-local",
-  "version": "2.0.0",
-  "description": "在本机选取图片和录音，规划并制作视频，核对点数、跟进原单、取回成片。"
+  "version": "2.0.1",
+  "description": "Achoo Engine 视频创作。用文字、图片和参考录音制作视频，在聊天中核对报价，跟进原单并取回成片。"
 }

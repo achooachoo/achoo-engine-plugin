@@ -46,6 +46,8 @@ export function windowsProfile(profile,url,scope,cache){
   return sealedProfile(root,id,cache,protect)
 }
 
+const profileBusy=()=>Object.assign(Error('PROFILE'),{code:'PROFILE_BUSY'})
+
 // 共用同一个用户私有的 SQLite 锁和密文容器，密钥由具体平台保护。
 export function sealedProfile(root,id,cache,protect){
   if(!/^[0-9a-f]{64}$/.test(id))throw Error('PROFILE')
@@ -57,7 +59,17 @@ export function sealedProfile(root,id,cache,protect){
   const file=path.join(dir,id+'.sqlite')
   for(const suffix of ['','-journal','-wal','-shm']){
     const p=file+suffix,s=lstatSync(p,{throwIfNoEntry:false})
-    if(s&&(!s.isFile()||s.nlink!==1||realpathSync.native(p)!==p))throw Error('PROFILE')
+    if(!s)continue
+    if(!s.isFile()||s.nlink!==1)throw Error('PROFILE')
+    try{
+      if(realpathSync.native(p)===p)continue
+    }catch(e){
+      if(suffix!=='-journal'||!(e.code==='ENOENT'||process.platform==='win32'&&['EBADF','EPERM'].includes(e.code)))throw e
+    }
+    // 另一进程释放独占锁时日志会消失，Windows 还可能解析到删除暂存路径。
+    // 仅在复查确定原日志已消失时，交回限时锁循环，从根目录开始重新检查。
+    if(suffix==='-journal'&&!lstatSync(p,{throwIfNoEntry:false}))throw profileBusy()
+    throw Error('PROFILE')
   }
   const db=new DatabaseSync(file)
   try{
@@ -87,7 +99,7 @@ export function sealedProfile(root,id,cache,protect){
     }
   }catch(e){
     db.close()
-    if([5,6].includes(e.errcode))throw Object.assign(Error('PROFILE'),{code:'PROFILE_BUSY'})
+    if([5,6].includes(e.errcode))throw profileBusy()
     throw Error('PROFILE')
   }
 }

@@ -23,7 +23,7 @@ function localSkill(){
 // 两项注册均由 DSH 当前插件的生命周期托管，停用或卸载时由宿主撤回。
 export function apply(ctx){
   if(ctx.mcpManager.list().some(s=>s.name===name&&s.configured)){
-    ctx.logger.warn('已存在 achoo-local 连接。保留该连接，未加载本地插件及技能。')
+    ctx.logger.warn('已存在 achoo-local 连接。已保留原连接，未重复加载 Achoo Engine 及其技能。')
     return
   }
   const skill=localSkill()

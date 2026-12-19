@@ -12,6 +12,50 @@ const knownStatus=s=>['needs_confirmation','queued','waiting_for_card','running'
   'completed','failed','delivery_pending','needs_reconciliation'].includes(s)
 const quoteFields=c=>JSON.stringify([c.orderId,c.appId,c.status,c.canApprove,c.confirmationId,c.proof,c.tier,
   c.prompt,c.images,c.spec,c.quote,c.parentOrderId])
+const digest=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x)
+const positive=x=>Number.isSafeInteger(x)&&x>0
+const validTier=x=>typeof x==='string'&&/^[a-z][a-z0-9_-]{0,63}$/.test(x)
+const displayText=x=>typeof x==='string'&&x.isWellFormed()&&
+  !/(?:\0|:\/\/|blob:|data:[^,\s]{0,128},|Bearer\s+\S|[a-z]:[\\/]|\\\\|\/(?:Users|home|private|Volumes|tmp)\/)/i.test(x)
+
+// 逐层重建聊天展示字段。证明和确认号只在连接内部核对，不交给工具。
+function displayCard(c){
+  const {orderId,appId,status,tier,tiers,recommendedTier,canChoose,canApprove,summary,prompt,
+    prices,step,displayAspect,parentOrderId}=c
+  const {units,currency,realPayment,expiresAt}=c.quote??{}
+  const {width,height,frames,fps}=c.spec??{}
+  check(canApprove===true&&!c.needsChoice&&!c.pilot&&uuid(c.confirmationId)&&digest(c.proof),'PERMISSION')
+  check(step===undefined||step?.version===1&&step.actor==='self'&&step.kind==='confirm_fee'&&
+    Array.isArray(step.controls)&&step.controls.length===1&&step.controls[0]==='confirm','NETWORK')
+  check(positive(units)&&currency==='LOCAL_POINT'&&realPayment===false&&typeof expiresAt==='string'&&
+    Number.isFinite(Date.parse(expiresAt))&&new Date(expiresAt).toISOString()===expiresAt,'NETWORK')
+  check(Date.parse(expiresAt)>Date.now(),'QUOTE_EXPIRED')
+  check(Array.isArray(tiers)&&tiers.includes(tier)&&tiers.every(validTier)&&new Set(tiers).size===tiers.length&&
+    typeof canChoose==='boolean'&&(!canChoose||tiers.length>1)&&
+    (recommendedTier===undefined||tiers.includes(recommendedTier)),'NETWORK')
+  check(object(prices)&&prices[tier]===units&&Object.keys(prices).length===tiers.length&&
+    tiers.every(k=>Object.hasOwn(prices,k)&&positive(prices[k])),'NETWORK')
+  check([width,height,frames,fps].every(positive)&&
+    (displayAspect===undefined||displayAspect==='9:16'&&width===768&&height===1344)&&
+    (parentOrderId===undefined||uuid(parentOrderId)&&parentOrderId!==orderId&&!canChoose),'NETWORK')
+  check(displayText(prompt)&&prompt.trim()&&(summary===undefined||displayText(summary)),'NETWORK')
+  check(Array.isArray(c.images)&&c.images.length<=12,'NETWORK')
+  const images=c.images.map(item=>{
+    const {role,sampleRate,frames}=item??{}
+    check(['reference','first','last','audio'].includes(role),'NETWORK')
+    if(role!=='audio')return {role}
+    check([16000,22050,24000,32000,44100,48000].includes(sampleRate)&&positive(frames)&&
+      frames>=2*sampleRate&&frames<=15*sampleRate,'NETWORK')
+    return {role,sampleRate,frames}
+  })
+  const card={orderId,appId,status,tier,tiers,canChoose,canApprove,prompt,images,spec:{width,height,frames,fps},
+    quote:{units,currency,realPayment,expiresAt},prices:Object.fromEntries(tiers.map(k=>[k,prices[k]]))}
+  if(recommendedTier!==undefined)card.recommendedTier=recommendedTier
+  if(summary!==undefined)card.summary=summary
+  if(displayAspect!==undefined)card.displayAspect=displayAspect
+  if(parentOrderId!==undefined)card.parentOrderId=parentOrderId
+  return card
+}
 
 async function pair(keyId,onKeyId,login){
   const {signal}=login
@@ -148,14 +192,16 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
   }
   async function state(options){
     const session=options?.session??await auth.acquire(false)
-    const {connectionId,scopes,expiresAt,preferencesUrl}=await post('state',{},{...options,session})
+    const {connectionId,scopes,expiresAt,preferencesUrl,chat}=await post('state',{},{...options,session})
     check(Array.isArray(scopes)&&scopes.length===permissions.length&&permissions.every(x=>scopes.includes(x)),'PERMISSION')
     check(typeof connectionId==='string'&&/^[0-9a-f]{64}$/.test(connectionId)&&typeof expiresAt==='string'&&
       Number.isFinite(Date.parse(expiresAt))&&new Date(expiresAt).toISOString()===expiresAt,'NETWORK')
     check(Date.parse(expiresAt)>Date.now(),'AUTH_REQUIRED')
     check(preferencesUrl===undefined||preferencesUrl===origin+'/portal/#local='+connectionId,'NETWORK')
+    if(chat!==undefined)check(object(chat)&&Object.keys(chat).length===3&&chat.available===true&&
+      typeof chat.enabled==='boolean'&&(uuid(chat.revision)||!chat.enabled&&chat.revision===null),'NETWORK')
     auth.identify(session,connectionId)
-    return {connectionId,expiresAt,scopes,...(preferencesUrl?{preferencesUrl}:{})}
+    return {connectionId,expiresAt,scopes,...(preferencesUrl?{preferencesUrl}:{}),...(chat?{chat}:{})}
   }
 
   async function upload({id,name,mime,base64}={}){
@@ -186,8 +232,85 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
     check(!signal.aborted,'CLOSED')
     try{await openBrowser(page)}catch{check(false,'BROWSER')}
   }
-  // 费用确认仅接受本机可信窗口的严格 true。报价、授权和密钥在窗口返回后重新核验。
+  function chatSignal(options={}){
+    check(object(options)&&Reflect.ownKeys(options).every(k=>k==='signal'))
+    const cancel=options.signal
+    check(cancel===undefined||cancel instanceof AbortSignal)
+    return cancel?AbortSignal.any([signal,cancel]):signal
+  }
+  async function readChat(orderId,active){
+    check(uuid(orderId))
+    check(!active.aborted,'CLOSED')
+    const session=await auth.acquire(false),current={session,active}
+    const {connectionId,chat,expiresAt}=await state(current)
+    check(chat?.enabled===true&&chat.available===true&&uuid(chat.revision),'PERMISSION')
+    const result=await post('review',{orderId},current)
+    check(Object.keys(result).length===1,'NETWORK')
+    const raw=result.card
+    check(!active.aborted,'CLOSED')
+    check(Date.parse(expiresAt)>Date.now(),'AUTH_REQUIRED')
+    check(raw?.orderId===orderId&&raw.appId==='agent'&&knownStatus(raw.status),'NETWORK')
+    const view={orderId,status:raw.status}
+    if(raw.status!=='needs_confirmation')return {view}
+    const card=displayCard(raw),{confirmationId,proof}=raw
+    // 余额和排队人数可独立变化，不属于原报价。展示标识不具备签名或授权效力。
+    const binding=['achoo-chat-quote-v1',connectionId,chat.revision,orderId,confirmationId,proof,card]
+    const quoteId=createHash('sha256').update(JSON.stringify(binding)).digest('hex')
+    if(raw.balance!==undefined){
+      const available=raw.balance?.available
+      check(Number.isSafeInteger(available)&&available>=0,'NETWORK')
+      card.balance={available}
+    }
+    if(raw.queue!==undefined){
+      const ahead=raw.queue?.ahead
+      check(Number.isSafeInteger(ahead)&&ahead>=0,'NETWORK')
+      card.queue={ahead}
+    }
+    const display=JSON.stringify(card)
+    check(![confirmationId,proof,connectionId,chat.revision].some(v=>display.includes(v)),'NETWORK')
+    return {view:{...view,card,quoteId},connectionId,chatRevision:chat.revision,confirmationId,proof,session}
+  }
+  async function chatReview(orderId,options){
+    return (await readChat(orderId,chatSignal(options))).view
+  }
+
+  // 两种入口共用原单互斥。聊天转达只签署刚刚重新核实且与展示标识一致的报价。
   const confirming=new Set()
+  async function chatAct(input,options){
+    check(object(input))
+    const {orderId,quoteId,action:decision,tier:choice}=input
+    const choose=decision==='choose'
+    const keys=choose?['orderId','quoteId','action','tier']:['orderId','quoteId','action']
+    check(Reflect.ownKeys(input).length===keys.length&&keys.every(k=>Object.hasOwn(input,k))&&
+      uuid(orderId)&&digest(quoteId)&&(choose?validTier(choice):decision==='confirm')&&!confirming.has(orderId))
+    const active=chatSignal(options)
+    confirming.add(orderId)
+    try{
+      const {view,connectionId,chatRevision,confirmationId,proof,session:first}=await readChat(orderId,active)
+      if(!view.card)return view
+      check(view.quoteId===quoteId,'VERSION_CHANGED')
+      const {card}=view
+      if(choose)check(card.canChoose&&choice!==card.tier&&card.tiers.includes(choice))
+      else check(!card.balance||card.balance.available>=card.quote.units,'INSUFFICIENT_BALANCE')
+      const session=await auth.acquire(false),current={session,active}
+      check(session.client===first.client&&session.keyId===first.keyId,'AUTH_REQUIRED')
+      const latest=await state(current)
+      check(latest.connectionId===connectionId,'AUTH_REQUIRED')
+      check(latest.chat?.enabled===true&&latest.chat.revision===chatRevision,'PERMISSION')
+      check(!active.aborted,'CLOSED')
+      check(Date.parse(card.quote.expiresAt)>Date.now(),'QUOTE_EXPIRED')
+      const action=choose?'chat-choose':'chat-approve',tier=choose?choice:card.tier
+      const maxUnits=choose?0:card.quote.units,requestId=randomUUID()
+      const data=['achoo-chat-v1',action,connectionId,chatRevision,orderId,confirmationId,proof,tier,maxUnits,requestId]
+      const signature=session.sign(Buffer.from(JSON.stringify(data)))
+      const result=await post('approve',{action,chatRevision,orderId,confirmationId,proof,tier,maxUnits,requestId,signature},current)
+      check(Object.keys(result).length===2&&result.orderId===orderId&&knownStatus(result.status)&&
+        (result.status==='needs_confirmation')===choose,'NETWORK')
+      return {orderId,status:result.status}
+    }finally{confirming.delete(orderId)}
+  }
+
+  // 原生费用确认仅接受本机可信窗口的严格 true。报价、授权和密钥在窗口返回后重新核验。
   async function confirm(orderId,{signal:cancel}={}){
     check(uuid(orderId)&&!confirming.has(orderId))
     const active=cancel?AbortSignal.any([cancel,signal]):signal
@@ -229,6 +352,6 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       return {orderId,status:result.status,confirmed:true}
     }finally{confirming.delete(orderId)}
   }
-  return {connect,state:()=>state(),confirm,functions:bridge.functions,call:bridge.call,
+  return {connect,state:()=>state(),confirm,chatReview,chatAct,functions:bridge.functions,call:bridge.call,
     upload,download,openPage,revoke:bridge.revoke,close:bridge.close}
 }

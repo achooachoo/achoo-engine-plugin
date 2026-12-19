@@ -13,6 +13,9 @@ const messages={
   AUTH_REQUIRED:'授权无效或已过期。请在 Engine 核实授权后重新连接。',
   TIMEOUT:'等待本人授权已超时。请重新连接。',
   PERMISSION:'当前授权未覆盖该操作，请在 Engine 核对权限。',
+  VERSION_CHANGED:'原单或报价已变化，请重查原单并重新核对报价，不要重交。',
+  QUOTE_EXPIRED:'报价已过期，请重查原单，勿重复提交。',
+  INSUFFICIENT_BALANCE:'本次报价超出可用点数，请核对余额和原单。',
   REVOKE:'未能确认撤权，请在 Engine 成员页核实并撤销本连接。',
   METADATA:'无法验证 Engine 的授权服务和目标资源。',
   NETWORK:'连接或响应异常。请按原请求号核对结果，勿重复提交。',
@@ -164,7 +167,7 @@ export function openAuth({url,readOnly=false,openBrowser=openSystemBrowser,profi
     const verifier=random(),challenge=createHash('sha256').update(verifier).digest('base64url')
     let client
     const {code,redirect}=await withCallback(origin,signal,async({redirect,state,signal:waiting})=>{
-      const name=local?'Achoo Local':'Achoo Bridge'
+      const name=local?'Achoo Engine':'Achoo Bridge'
       const registration={client_name:profile?name+' · '+profile:name,scope,redirect_uris:[redirect],token_endpoint_auth_method:'none',
         response_types:['code'],grant_types:['authorization_code','refresh_token']}
       if(local)registration.achoo_confirmation_key=localKey

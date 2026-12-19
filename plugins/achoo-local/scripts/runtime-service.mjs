@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import {openJournal} from './runtime-orders.mjs'
 import {createHash} from 'node:crypto'
-import {catalog,digest,isObject,outline,uuid} from './runtime-tools.mjs'
+import {cardGuide,catalog,digest,isObject,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
+import {chatCard} from './runtime-ui.mjs'
 
 const scopes=['achoo.read','achoo.create','achoo.delivery','achoo.local']
 const hints={
@@ -20,6 +21,8 @@ const hints={
   SELECTION_CHANGED:'制作条件已变化，请核对最新能力并重新确定方案。',
   TRACKING:'无法核实本机跟单记录，暂停交稿。请核对专用目录和权限。',
   ORDER_UNKNOWN:'提交结果不明。只用原请求号查单，不重发、不新建其他单。',
+  REVIEW_UNKNOWN:'核价结果不明。只查原单，不重复转达、换档或交稿。',
+  APPROVAL_MISMATCH:'报价或确认状态已变化。重新核对原单，不沿用上次答复。',
   TIER_UNAVAILABLE:'该档位当前不可用，请本人重新选择。',INSUFFICIENT_BALANCE:'余额不足。请本人核对余额和档位。',
   QUOTE_EXPIRED:'报价已过期，请本人核对原单。',UNAVAILABLE_NO_ORDER:'本次未建单，请核对输入。',
   NATIVE_UNAVAILABLE:'本机交互暂不可用，请核对客户端环境。',
@@ -156,7 +159,7 @@ function orderView(r,expected,origin){
   if(out.status==='needs_confirmation'){
     check(r.approvalUrl===origin+'/portal/#review='+out.orderId)
     check(Date.parse(out.quote?.expiresAt)>Date.now(),'QUOTE_EXPIRED')
-    out.nextStep='待本人确认。只有本人明确要求重看这张原单时才使用 achoo_review。不要重交。'
+    out.nextStep='原单待确认。本人要求重看时才用 achoo_review，不重交或沿用先前答复。'
   }else if(out.status==='clarify')out.nextStep='请本人补充缺失条件，另行定稿，不能自行重交。'
   else if(['cancelled','failed','rejected'].includes(out.status))out.nextStep='本单已终止。请查本连接用量核对点数。'
   else if(out.status!=='completed')out.nextStep='稍后查原单，只报告实际阶段、位置与估时。'
@@ -171,7 +174,7 @@ function fileStamp(file){
       return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join('.')
   }catch{}
 }
-function orders(c,origin,connectionId,journal,signal,media,saved,version){
+function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
   function active(){check(!signal?.aborted,'CLOSED')}
 
   async function download(orderId,force=false){
@@ -212,6 +215,11 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version){
   }
   function observe(raw,expected,requestId){
     const view=orderView(raw,expected,origin)
+    if(view.status==='needs_confirmation'&&!chat.enabled){
+      view.nextStep='原单待本人核价。当前连接未获 Agent 转达授权。'+
+        (chat.available?'本人明确要求开通时才用 achoo_preferences，须由本人单独允许。':'')+
+        '本人明确要求原核价窗口时才用 achoo_review，只传原单号。不要重交。'
+    }
     if(requestId){
       view.requestId=requestId
       journal?.bind(connectionId,requestId,view.orderId)
@@ -223,8 +231,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version){
     active()
     return observe(await invoke(c,'achoo_status',key),key.orderId,key.requestId)
   }
-  async function confirm(view){
-    if(view.status!=='needs_confirmation')return view
+  async function nativeReview(view){
     const {orderId,requestId}=view
     active()
     try{
@@ -241,6 +248,55 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version){
       const fresh=await status({orderId})
       return {...fresh,...(requestId&&{requestId}),confirmation:'unknown'}
     }
+  }
+  async function show(view,previous){
+    if(view.status!=='needs_confirmation'||!chat.enabled)return view
+    const {orderId,requestId}=view
+    active()
+    try{
+      const result=await c.chatReview(orderId,{signal})
+      active()
+      check(result.orderId===orderId&&typeof result.status==='string')
+      if(result.status!=='needs_confirmation')return observe({...view,status:result.status},orderId,requestId)
+      const {quoteId,card}=result
+      check(digest(quoteId)&&card?.orderId===orderId&&card.appId==='agent'&&card.status===view.status&&card.canApprove===true)
+      check(card.tier===view.tier&&card.quote?.currency==='LOCAL_POINT'&&card.quote.realPayment===false&&
+        ['units','currency','realPayment','expiresAt'].every(k=>card.quote[k]===view.quote[k])&&
+        ['width','height','fps','frames'].every(k=>card.spec[k]===view.spec[k])&&
+        (!previous||previous.quoteId!==quoteId&&previous.tier===card.tier),'APPROVAL_MISMATCH')
+      check(Date.parse(card.quote.expiresAt)>Date.now(),'QUOTE_EXPIRED')
+      return {...view,quoteId,chatCard:chatCard(card),nextStep:cardGuide}
+    }catch(e){
+      return {...view,...failure(e),nextStep:'本次未能核对报价。只查原单，不沿用旧回复、不重交或自动弹窗。'}
+    }
+  }
+  async function review(p){
+    const {orderId,action}=p
+    const view=await status({orderId})
+    if(view.status!=='needs_confirmation')return view
+    if(!action)return chat.enabled?show(view):nativeReview(view)
+    if(!chat.enabled)return {...view,...failure(Error('PERMISSION'))}
+    active()
+    // 连接桥重新绑定当前授权与报价，只转达一次。回执不明时严禁换号重试。
+    let answer,problem
+    try{
+      answer=await c.chatAct(p,{signal})
+      check(answer?.orderId===orderId&&typeof answer.status==='string')
+    }catch(e){
+      if(stopped(e.code))throw e
+      problem=failure(e)
+      if(problem.error.code==='VERSION_CHANGED')problem.error.message=hints.APPROVAL_MISMATCH
+    }
+    active()
+    let fresh
+    try{fresh=await status({orderId})}catch(e){
+      if(stopped(e.code))throw e
+      throw Error('REVIEW_UNKNOWN')
+    }
+    if(fresh.status!=='needs_confirmation')return fresh
+    if(!problem&&action==='choose'&&answer.status===fresh.status)return show(fresh,p)
+    return {...fresh,...(problem??failure(Error('REVIEW_UNKNOWN'))),confirmation:'unknown',
+      nextStep:'只查原单，不重发。仍需确认时重新展示当前报价并另等明确答复，不能沿用旧回复。'}
   }
   async function submit(p){
     const {requestId}=p
@@ -270,7 +326,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version){
       if(['AUTH_REQUIRED','PERMISSION','FORBIDDEN','IDEMPOTENCY_CONFLICT'].includes(e.code))throw e
       try{return await status({requestId})}catch{throw Error('ORDER_UNKNOWN')}
     }
-    return confirm(observe(raw,null,requestId))
+    return show(observe(raw,null,requestId))
   }
   return async(name,p)=>{
     try{
@@ -281,7 +337,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version){
       }
       if(name==='achoo_order')return await finished(await submit(p))
       if(name==='achoo_status')return await finished(await status(p))
-      if(name==='achoo_review')return await finished(await confirm(await status(p)))
+      if(name==='achoo_review')return await finished(await review(p))
       if(name==='achoo_cancel'){
         active()
         try{await invoke(c,name,p)}catch(e){
@@ -322,7 +378,7 @@ export function createService(profile,options){
   async function run(name,p,signal,app){
     check(!closed&&!signal?.aborted,'CLOSED')
     if(name==='auto'&&!(await loadJournal())?.has())return {items:[]}
-    const setup={version:'2.0.0',outline,ui:app?'mcp-app':'text',connected:false}
+    const setup={version:runtimeVersion,outline,ui:app?'mcp-app':'text',connected:false}
     const c=await current()
     let state
     try{state=name==='achoo_connect'?await c.connect():await c.state()}
@@ -334,15 +390,18 @@ export function createService(profile,options){
     check(digest(connectionId)&&Date.parse(expiresAt)>Date.now(),'AUTH_REQUIRED')
     check(Array.isArray(state.scopes)&&scopes.every(s=>state.scopes.includes(s)),'PERMISSION')
     check(!signal?.aborted&&!closed,'CLOSED')
+    const available=state.chat?.available===true
+    const chat={available,enabled:available&&state.chat.enabled===true&&uuid(state.chat.revision)}
     if(name==='achoo_setup'||name==='achoo_connect'){
       const pending=(await loadJournal())?.pending(connectionId)??[]
-      return {...setup,connected:true,scopes,expiresAt,pending,nextStep:'收到制作要求后查最新能力和余额。'}
+      return {...setup,connected:true,scopes,expiresAt,pending,chat,nextStep:'收到制作要求后查最新能力和余额。'}
     }
     if(name==='achoo_preferences'){
       check(preferencesUrl===origin+'/portal/#local='+connectionId,'PERMISSION')
       let opened=true
       try{await c.openPage(preferencesUrl)}catch(e){if(e.code!=='BROWSER')throw e;opened=false}
-      return {opened,...(!opened&&{preferencesUrl}),nextStep:'请本人在 Engine 设置当天额度，未得到回执不能假定启用。'}
+      return {opened,...(!opened&&{preferencesUrl}),nextStep:'请本人在 Engine 设置。'+
+        (available?'允许 Agent 转达与当日自动额度相互独立。':'')+'未核实前不能假定启用。'}
     }
     if(name==='achoo_capabilities'){
       const value=await capabilities(c)
@@ -353,7 +412,7 @@ export function createService(profile,options){
     if(name==='achoo_usage')return usage(c,p)
     if(name==='achoo_asset')return assets(c,p,media,origin,signal)
     await loadJournal(name==='achoo_order')
-    const execute=orders(c,origin,connectionId,journal,signal,media,saved,last?.connectionId===connectionId?last.version:undefined)
+    const execute=orders(c,origin,connectionId,journal,signal,media,saved,last?.connectionId===connectionId?last.version:undefined,chat)
     if(name==='follow'||name==='auto'){
       if(Object.keys(p).length)return execute('achoo_status',p)
       const items=[]

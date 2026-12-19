@@ -1,13 +1,13 @@
 import {uiEnabled,resource,decorate,receiptPage} from './runtime-ui.mjs'
 import {createService} from './runtime-service.mjs'
-import {accepts,catalog,instructions,isObject} from './runtime-tools.mjs'
+import {accepts,catalog,instructions,isObject,runtimeVersion} from './runtime-tools.mjs'
 
-const serverInfo={name:'achoo-local',version:'2.0.0'}
+const serverInfo={name:'achoo-local',version:runtimeVersion}
 const modern='2026-07-28',legacy=['2025-11-25','2025-06-18','2025-03-26']
 const versions=[modern,...legacy],prefix='io.modelcontextprotocol/'
 const initial=caps=>({capabilities:{tools:{},...(uiEnabled(caps)&&{resources:{}})},instructions})
 const limit=256*1024
-const badInput={ok:false,error:{code:'INVALID_INPUT',message:'请按工具或命令说明提供完整参数，不传凭据、路径或确认指令。'}}
+const badInput={ok:false,error:{code:'INVALID_INPUT',message:'请按工具或命令说明提供完整参数，不传凭据、路径或签名。'}}
 const error=(id,code,message,data)=>({jsonrpc:'2.0',id,error:{code,message,data}})
 const invalid=id=>error(id,-32602,'Invalid params')
 const validId=id=>Number.isSafeInteger(id)||typeof id==='string'&&id.length<=512&&!/[\x00-\x1f\x7f]|^Bearer |file:\/\/|[a-z]:[\\/]/i.test(id)
