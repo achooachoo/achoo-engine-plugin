@@ -13,6 +13,8 @@ const messages={
   AUTH_REQUIRED:'授权无效或已过期。请在 Engine 核实授权后重新连接。',
   TIMEOUT:'等待本人授权已超时。请重新连接。',
   PERMISSION:'当前授权未覆盖该操作，请在 Engine 核对权限。',
+  MEDIA_UNAVAILABLE:'该用途或素材组合不可用。请核实当前能力、权限与指定方式，不自动改道。',
+  APPROVAL_MISMATCH:'当前报价或授权不符。请核实原单，不重交。',
   VERSION_CHANGED:'原单或报价已变化，请重查原单并重新核对报价，不要重交。',
   QUOTE_EXPIRED:'报价已过期，请重查原单，勿重复提交。',
   INSUFFICIENT_BALANCE:'本次报价超出可用点数，请核对余额和原单。',

@@ -1,3 +1,4 @@
+import {mediaConflict,mediaRequest} from './connection-media.mjs'
 import {bindClient} from './client.mjs'
 import {check,endpoint,localScope,object,openAuth,readJson,request,safeError} from './oauth.mjs'
 import {openSystemBrowser,windowsProfile} from './system.mjs'
@@ -200,10 +201,12 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       const res=await request(origin+'/agents/local/'+action,{method:'POST',headers,body:JSON.stringify(body)},
         active,media||action==='upload'?300000:20000)
       if(res.status!==200){
+        if(action==='media'&&res.status===409)await mediaConflict(res)
         await res.body?.cancel()
         if(res.status===401)await auth.expire(session)
         check(res.status!==401,'AUTH_REQUIRED')
         check(res.status!==403,'PERMISSION')
+        if(action==='media'&&body.action==='chunk'&&res.status<500)check(false,'INVALID')
         check(false,'NETWORK')
       }
       if(media){
@@ -215,7 +218,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
         }
         return res
       }
-      const result=await readJson(res,action==='review'?262144:65536)
+      const result=await readJson(res,action==='review'?262144:action==='media'&&body.action==='read'?1050624:65536)
       const raw=JSON.stringify(result)
       check(object(result)&&!raw.includes(session.access)&&!raw.includes(session.refresh),'NETWORK')
       return withDate?{data:result,date:res.headers.get('date')}:result
@@ -435,6 +438,12 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       return {orderId,status:result.status,confirmed:true}
     }finally{confirming.delete(orderId)}
   }
-  return {connect,state:()=>state(),confirm,chatReview,chatAct,preferences,savePreferences,functions:bridge.functions,call:bridge.call,
+  async function media(body,binding,options){
+    const active=chatSignal(options)
+    check(!active.aborted,'CLOSED')
+    const session=await auth.acquire(false)
+    return mediaRequest(body,binding,{active,session,state,post})
+  }
+  return {connect,media,state:()=>state(),confirm,chatReview,chatAct,preferences,savePreferences,functions:bridge.functions,call:bridge.call,
     upload,download,openPage,revoke:bridge.revoke,close:bridge.close}
 }

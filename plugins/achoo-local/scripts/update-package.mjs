@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash,createPublicKey,verify} from 'node:crypto'
 
-// 2.0.x 的两平台完整清单，包括按需加载的本机确认、macOS 凭据和取片依赖。
+// 两平台通用清单，包括按需加载的本机确认、macOS 凭据和取片依赖。
 const required=[
   'runtime.mjs','runtime-tools.mjs','runtime-service.mjs','runtime-orders.mjs','runtime-ui.mjs',
   'native.mjs','native-window.mjs','media.mjs','media-format.mjs','media-picker.mjs','media-order.mjs',
@@ -14,7 +14,7 @@ export const maxPackage=1572864
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 export function need(ok){if(!ok)throw Error('UPDATE_INVALID')}
 export function patch(version){
-  need(typeof version==='string'&&/^2\.0\.(0|[1-9]\d{0,4})$/.test(version))
+  need(typeof version==='string'&&/^2\.[01]\.(0|[1-9]\d{0,4})$/.test(version))
   return Number(version.slice(4))
 }
 export function directory(dir,priv=false){
@@ -49,7 +49,12 @@ export const allowed=name=>required.includes(name)||extras.test(name)
 function manifest(version,channel,names,bytesFor){
   const revision=patch(version)
   // 2.0.2 至 2.0.4 锁定 18 件，旧包仍可复核，后续补丁仍走兼容扩展规则。
-  if(revision>=2&&revision<=4)need(names.length===required.length+2&&names.includes('runtime-cards.mjs')&&names.includes('runtime-preferences.mjs'))
+  if(version.startsWith('2.0.')&&revision>=2&&revision<=4)need(names.length===required.length+2&&names.includes('runtime-cards.mjs')&&names.includes('runtime-preferences.mjs'))
+  if(version.startsWith('2.1.')){
+    const media=['runtime-cards.mjs','runtime-preferences.mjs','runtime-media.mjs','bridge/connection-media.mjs']
+    need(media.every(name=>names.includes(name)))
+    if(revision===0)need(names.length===required.length+media.length)
+  }
   need(['stable','preview'].includes(channel)&&names.length<=32)
   need(required.every(n=>names.includes(n)))
   let total=0

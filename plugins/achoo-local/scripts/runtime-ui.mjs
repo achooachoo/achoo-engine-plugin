@@ -119,6 +119,7 @@ export function receiptPage(){
   return {uri,mimeType,text,_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}
 }
 
+export const mediaResource={uri:'ui://achoo-local/cards-210.html',mimeType,name:'生图与克隆交互卡'}
 export const cardResource={uri:'ui://achoo-local/cards-204.html',mimeType,name:'Achoo Engine 交互卡'}
 
 // 按宿主握手选择卡内回调或只读聊天卡。票据留在按钮闭包内，只发给握手来源。
@@ -185,7 +186,7 @@ function cardView(version){
     hint.textContent='正在核对回执…'
     resize()
     pending=++seq
-    timer=setTimeout(()=>stop(),120000)
+    timer=setTimeout(()=>stop(),button.dataset?.upload==='yes'?300000:120000)
     send({id:pending,method:'tools/call',params:{name:'achoo_card',arguments:input?{ticket,amount:input.value}:{ticket}}})
   }
   function render(result,changed){
@@ -237,6 +238,10 @@ function cardView(version){
     if(!deadline||deadline<=Date.now())return expired()
     if(!object(caps.serverTools)){
       if(changed)return stop()
+      if(card.privateOnly===true){
+        hint.textContent='当前宿主无法回传点击。请本人在原素材网页核实权利或撤权，不能在聊天中代签。'
+        return receipt()
+      }
       return chat(card.title,typed?typed.text:card.text,typed?typed.options:list.map(a=>a.label),deadline)
     }
     phase='ready'
@@ -246,6 +251,7 @@ function cardView(version){
     for(const {action,label,ticket} of list){
       const b=document.createElement('button')
       b.type='button'
+      if(card.privateOnly===true&&b.dataset)b.dataset.upload='yes'
       b.className=action
       b.textContent=label
       if(action==='custom'){

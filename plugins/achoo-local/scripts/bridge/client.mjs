@@ -5,6 +5,33 @@ const methods=new Set(['initialize','notifications/initialized','server/discover
 const meta={[prefix+'protocolVersion']:modern,[prefix+'clientInfo']:{name:'achoo-bridge',version:'1.0.0'},
   [prefix+'clientCapabilities']:{}}
 const maxBytes=1024*1024
+// 纯远程的媒体交互固定走网页。禁止将本机签批、素材签名或确认凭单映射给模型。
+const mediaAllowed=name=>!name.startsWith('achoo_media_')||['capabilities','asset','status','cancel'].some(k=>name==='achoo_media_'+k)
+const mediaTool=name=>name?.startsWith('achoo_media_')||name==='achoo_image'||name==='achoo_clone'
+const researchRoles=['image_reference','clone_source','clone_person']
+const jobFields=['requestId','capabilityVersion','parentOrderId','uncertain']
+const remoteFields={
+  achoo_image:[...jobFields,'prompt','aspect','count','references'],
+  achoo_clone:[...jobFields,'sourceId','personId','description'],
+  achoo_media_asset:['requestId','role'],
+  achoo_media_capabilities:[],
+  achoo_media_status:['requestId','orderId','batchId'],
+  achoo_media_cancel:['requestId','orderId']
+}
+// 与服务端媒体内测的用途检查一致，校验不改写提交的原稿。
+function conflicting(prompt,clone=false){
+  const text=prompt.normalize('NFKC').toLowerCase().replace(/[\s\u200b-\u200d\ufeff-]/gu,'')
+    .replace(/(?:非|不用于|禁止|不作)(?:商用|商业用途)|noncommercial/g,'')
+  return /带货|商用|商业(?:用途|投放|广告|推广|使用|素材)|广告投放|付费(?:客户|交付)|客户(?:交付|宣传)|交付给?客户|commercial|paidcampaign|clientdelivery|deliveryto(?:a|the)?client/.test(text)||
+    (!clone&&/克隆|videoclon(?:e|ing)/.test(text))
+}
+function researchCall(name,p){
+  if(!Object.hasOwn(remoteFields,name))return
+  check(Object.keys(p).every(k=>remoteFields[name].includes(k)))
+  if(name==='achoo_media_asset')check(researchRoles.includes(p.role))
+  if(name==='achoo_image')check(typeof p.prompt==='string'&&!conflicting(p.prompt))
+  if(name==='achoo_clone'&&p.description!==undefined)check(typeof p.description==='string'&&!conflicting(p.description,true))
+}
 const validName=name=>typeof name==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(name)
 export const validId=id=>Number.isSafeInteger(id)||(typeof id==='string'&&id.length<=256)
 
@@ -88,7 +115,8 @@ export function bindClient(url,auth,controller,interactive=false){
         headers['mcp-method']=method
       }else if(method!=='initialize'&&legacy)headers['mcp-protocol-version']=legacy
       if(method==='tools/call'){
-        check(validName(params.name)&&object(params.arguments??{}))
+        check(validName(params.name)&&mediaAllowed(params.name)&&object(params.arguments??{}))
+        researchCall(params.name,params.arguments??{})
         if(version){
           headers['mcp-name']=params.name
           addHeaders(headers,headersByTool.get(params.name),params.arguments)
@@ -118,7 +146,7 @@ export function bindClient(url,auth,controller,interactive=false){
       const raw=JSON.stringify(data)
       check(!raw.includes(session.access)&&!raw.includes(session.refresh)&&
         !/"(?:access_token|refresh_token|client_secret|code_verifier|authorization)"\s*:/i.test(raw),'NETWORK')
-      if(session.keyId){
+      if(session.keyId||method==='tools/call'&&mediaTool(params.name)){
         const secret=/"(?:proof|signature|private_?key|device_?code)"\s*:/i
         check(!secret.test(raw)&&!data.result?.content?.some(p=>typeof p?.text==='string'&&secret.test(p.text)),'NETWORK')
       }
@@ -131,8 +159,19 @@ export function bindClient(url,auth,controller,interactive=false){
         check(Array.isArray(data.result.tools),'NETWORK')
         if(!params.cursor)headersByTool.clear()
         data.result.tools=data.result.tools.filter(tool=>{
-          if(!validName(tool?.name)||tool.inputSchema?.type!=='object')return false
-          try{headersByTool.set(tool.name,headerFields(tool.inputSchema));return true}catch{return false}
+          if(!validName(tool?.name)||!mediaAllowed(tool.name)||tool.inputSchema?.type!=='object')return false
+          try{
+            headersByTool.set(tool.name,headerFields(tool.inputSchema))
+            if(tool.name==='achoo_clone'){
+              const properties=tool.inputSchema.properties
+              for(const field of ['productHeldId','productOnlyId','voiceId'])delete properties[field]
+            }
+            if(tool.name==='achoo_media_asset'){
+              const role=tool.inputSchema.properties?.role
+              if(Array.isArray(role?.enum))role.enum=role.enum.filter(k=>researchRoles.includes(k))
+            }
+            return true
+          }catch{return false}
         })
       }
       return data

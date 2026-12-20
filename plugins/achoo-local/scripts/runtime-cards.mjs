@@ -1,17 +1,21 @@
 import {randomBytes,randomUUID} from 'node:crypto'
-import {cardResource} from './runtime-ui.mjs'
-import {catalog,digest,isObject} from './runtime-tools.mjs'
+import {cardResource,mediaResource} from './runtime-ui.mjs'
+import {catalog,digest,isObject,mediaNames} from './runtime-tools.mjs'
 
-export const cardEntry=name=>['achoo_order','achoo_review','achoo_preferences'].includes(name)
-const template={ui:{resourceUri:cardResource.uri,visibility:['model']},'openai/outputTemplate':cardResource.uri,
-  'openai/widgetAccessible':true}
+export const cardEntry=name=>['achoo_order','achoo_review','achoo_preferences','achoo_image','achoo_clone',
+  'achoo_media_review','achoo_media_asset','achoo_media_revoke','achoo_media_preferences'].includes(name)
+function template(name){
+  const resourceUri=mediaNames.includes(name)?mediaResource.uri:cardResource.uri
+  return {ui:{resourceUri,visibility:['model']},'openai/outputTemplate':resourceUri,'openai/widgetAccessible':true}
+}
 const tool={
   name:'achoo_card',description:'只能由内嵌卡片响应本人点击，模型不得调用。',
   inputSchema:{type:'object',required:['ticket'],additionalProperties:false,properties:{
     ticket:{type:'string',pattern:'^[0-9a-f]{64}$'},amount:{type:'string',pattern:'^(?:[1-9][0-9]{0,5}|1000000)$'}}},
   _meta:{ui:{visibility:['app']},'openai/visibility':'private','openai/widgetAccessible':true}
 }
-export const cardTools=[...catalog.map(t=>cardEntry(t.name)?{...t,_meta:template}:t),tool]
+export const appTools=list=>list.map(t=>cardEntry(t.name)?{...t,_meta:template(t.name)}:t)
+export const cardTools=[...appTools(catalog),tool]
 export function acceptsTicket(args){
   return isObject(args)&&digest(args.ticket)&&Object.keys(args).every(k=>k==='ticket'||k==='amount')&&
     (args.amount===undefined||typeof args.amount==='string'&&/^(?:[1-9][0-9]{0,5}|1000000)$/.test(args.amount))
@@ -60,13 +64,14 @@ export function createCards(){
       if(pending.size>=32)pending.delete(pending.keys().next().value)
       pending.set(key,{record,tickets,binding:binding(state),until:end})
     }
-    return {value,card:{kind,title,text,actions,expiresAt:new Date(end).toISOString()}}
+    const privateOnly=['upload','revoke'].includes(record?.step)
+    return {value,card:{kind,title,text,actions,...(privateOnly&&{privateOnly:true}),expiresAt:new Date(end).toISOString()}}
   }
   return {begin,recheck,issue,forget:orderId=>pending.delete(orderId),reset:()=>pending.clear()}
 }
 
 export function attach(out,name,card){
-  out._meta={...(cardEntry(name)&&template),...(card&&{achoo:card})}
+  out._meta={...(cardEntry(name)&&template(name)),...(card&&{achoo:card})}
 }
 
 const titles={queued:'已排队',waiting_for_card:'等待显卡',running:'正在制作',delivery_pending:'正在交付',

@@ -1,7 +1,8 @@
 import fs from 'node:fs'
+import {createMediaFlow} from './runtime-media.mjs'
 import {openJournal} from './runtime-orders.mjs'
 import {createHash} from 'node:crypto'
-import {cardGuide,catalog,digest,isObject,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
+import {cardGuide,catalog,digest,isObject,mediaNames,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
 import {chatCard} from './runtime-ui.mjs'
 import {createCards,orderCard} from './runtime-cards.mjs'
 import {preferences,preferredTier,snapshot} from './runtime-preferences.mjs'
@@ -17,6 +18,10 @@ const hints={
   IDEMPOTENCY_CONFLICT:'该请求号已用于其他内容。保留原请求号核对，不要重交。',
   MEDIA_CANCELLED:'本人已取消选材。',PICKER_UNAVAILABLE:'系统选材不可用。可由本人将文件放入 Inbox，再指定文件名。',
   MEDIA_COUNT:'选择的文件数量与用途数量不同。',MEDIA_PATH:'请核对专用目录、文件名和本机文件权限。',
+  MEDIA_UNAVAILABLE:'当前连接、用途或素材组合不可用。请核对权限、许可、当前能力与指定方式，不改换素材、模式或服务。已提交只查原单。',
+  MEDIA_PURPOSE:'生图和视频克隆仅限非商用研究评估，禁止带货或客户交付。Qwen-Image-2.1 出图不得用于克隆。未提交，请先核实用途，不改写绕过。',
+  MEDIA_QUOTE:'无法核对原单的规格、用途或点数。请只查原单，不重复提交或确认。',
+  MEDIA_UPLOAD_UNKNOWN:'传输回执不明。请用原申请号核对登记结果，不要重新提交或自动重传。',
   MEDIA_FORMAT:'请核对素材格式、尺寸、声道和时长。',MEDIA_TOO_LARGE:'素材过大，请按当前规格选材。',
   UPLOAD_EXPIRED:'未上传的选材请求已过期。请核对已登记项目，不要重复上传。',
   DELIVERY_INVALID:'未能校验成片，未提供本地链接。',DELIVERY_CONFLICT:'本机已有不同内容的同名文件，未覆盖。',
@@ -83,6 +88,30 @@ async function capabilities(c){
   const guide=guideOf(v.guide)
   if(guide)video.guide=guide
   return {version,actions:actions.filter(name=>catalog.some(t=>t.name===name)),video,...(!guide&&{outline})}
+}
+// 仅使用本次核过的能力生成说明。未连接时只展示写稿示例。
+function introduction(current){
+  const f=current?.media?.features
+  const inputs={text:'纯文字',first_or_last:'首尾帧',reference:'参考图',reference_audio:'参考图配音频'}
+  const video=Object.keys(inputs).filter(kind=>!current||current.actions.includes('achoo_order')&&
+    current.video.combinations.some(row=>row.input===kind&&Array.isArray(row.tiers)&&
+      row.tiers.some(t=>Object.hasOwn(current.video.prices,t))))
+  const image=!current||f?.imageText||f?.imageEdit,clone=!current||f?.clonePerson
+  const lines=[]
+  if(video.length)lines.push('视频创作（'+video.map(k=>inputs[k]).join('、')+'） · “只写一段雨后街道的视频分镜，镜头从水洼移到路灯，不制作。”')
+  if(image){
+    const modes=[(!current||f.imageText)&&'文生图',(!current||f.imageEdit)&&'参考图生图'].filter(Boolean)
+    lines.push(modes.join('、')+' · “只写一条生图提示词，画窗边的白瓷杯和斜落的树影，不制作。”')
+  }
+  if(clone)lines.push('视频克隆 · “只写一份单主角换人的视频克隆方案，保留原声，不上传、不制作。”')
+  if(!lines.length)lines.push('未核实到可用的制作方式，仍可讨论和写稿。')
+  if(image||clone)lines.push((image&&clone?'生图和克隆':image?'生图':'克隆')+'仅限非商用内部研究评估，禁止带货或客户交付。')
+  if(image)lines.push('评估图不得转作换人关键帧。')
+  if(clone)lines.push('换人须有原片、肖像和原声权利，先核许可与适用地区。整片不外发。')
+  lines.unshift(current?'当前连接的能力与写稿示例':'尚未连接。可先了解功能、写稿，连接后再核实可用能力。')
+  lines.push('每次使用素材须本人授权，外发须逐单另行同意。介绍和写稿不制作、不扣点。',
+    (current?'':'连接后')+'可说“打开个人设置”，也可查用量、跟进原单和取件。成员站「插件与连接 → 使用说明」可随时重看。')
+  return lines.join('\n')
 }
 async function selection(c,chat,signal){
   const settings=chat.enabled&&typeof c.preferences==='function'?snapshot(await c.preferences({signal})):null
@@ -388,7 +417,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
 
 export function createService(profile,options){
   const origin=options.url?new URL(options.url).origin:'https://engine.achooachoo.ai'
-  const saved=new Map(), auto=new AbortController(), cards=createCards()
+  const saved=new Map(), auto=new AbortController(), cards=createCards(),flow=createMediaFlow()
   let connection,files,journal,timer,last,closed=false,queue=Promise.resolve()
   async function media(){
     if(!files){
@@ -412,11 +441,12 @@ export function createService(profile,options){
   async function run(name,p,signal,app,interactive){
     check(!closed&&!signal?.aborted,'CLOSED')
     if(name==='achoo_card')check(interactive,'INVALID_INPUT')
-    if(name==='achoo_order'&&p.intent==='uncertain'){
+    if(['achoo_order','achoo_image','achoo_clone'].includes(name)&&p.intent==='uncertain'){
       const text='请先确认是否要制作。尚未提交制作。'
       const value={status:'clarify',nextStep:text}
       return interactive?{value,card:{kind:'notice',title:'需要确认',text,actions:[]}}:value
     }
+    if(name==='achoo_connect')flow.reset()
     const click=cards.begin(name,p)
     if(name==='auto'&&!(await loadJournal())?.has())return {items:[]}
     const setup={version:runtimeVersion,outline,ui:app?'mcp-app':'text',connected:false}
@@ -424,7 +454,10 @@ export function createService(profile,options){
     let state
     try{state=name==='achoo_connect'?await c.connect():await c.state()}
     catch(e){
-      if(name==='achoo_setup'&&e.code==='AUTH_REQUIRED')return {...setup,nextStep:hints.AUTH_REQUIRED}
+      if(name==='achoo_setup'&&e.code==='AUTH_REQUIRED'){
+        flow.reset()
+        return {...setup,introduction:introduction(),nextStep:hints.AUTH_REQUIRED}
+      }
       throw e
     }
     const {connectionId,expiresAt}=state
@@ -433,11 +466,14 @@ export function createService(profile,options){
     check(!signal?.aborted&&!closed,'CLOSED')
     const available=state.chat?.available===true
     const chat={available,enabled:available&&state.chat.enabled===true&&uuid(state.chat.revision)}
+    flow.sync(connectionId)
     cards.recheck(click,state)
     if(name==='achoo_setup'||name==='achoo_connect'){
       const pending=(await loadJournal())?.pending(connectionId)??[]
-      return {...setup,connected:true,scopes,expiresAt,pending,chat,nextStep:'收到制作要求后查最新能力和余额。'}
+      return {...setup,connected:true,scopes,expiresAt,pending,chat,nextStep:'介绍功能时先用空参数 achoo_capabilities({}) 查实，按本次 introduction 和 media.notice 说明，刷新工具。只介绍不查账、不制作。明确制作前查余额。'}
     }
+    if(mediaNames.includes(name)||name==='achoo_capabilities'&&p.media||click?.record?.media)
+      return flow.run({c,state,chat:chat.enabled,media,origin,cards,signal,interactive,name,p,click})
     if(name==='achoo_preferences'||click?.key==='settings'){
       const page=click?.action==='dismiss'?
         {kind:'notice',title:'已关闭设置卡',text:'没有更改设置。',value:{dismissed:true}}:
@@ -454,6 +490,15 @@ export function createService(profile,options){
     if(name==='achoo_capabilities'){
       const value=await capabilities(c)
       if(p.forProduction)value.selection=await selection(c,chat,signal)
+      else{
+        // 普通询问也刷新媒体目录。媒体与原视频分开核版本，旧服务无此入口时保留视频结果。
+        try{
+          value.media=await flow.run({c,state,signal,name:'achoo_media_capabilities',p:{}})
+        }catch(e){
+          if(!['MEDIA_UNAVAILABLE','PERMISSION','NOT_FOUND'].includes(e?.code??e?.message))throw e
+        }
+        value.introduction=introduction(value)
+      }
       last={connectionId,version:value.version}
       return value
     }
@@ -483,7 +528,7 @@ export function createService(profile,options){
   }
   function call(name,p,signal,app,interactive){
     const result=queue.then(()=>run(name,p,signal,app,interactive)).catch(e=>{
-      if(stopped(e.code))cards.reset()
+      if(stopped(e.code)){cards.reset();flow.reset()}
       return interactive?{value:failure(e)}:failure(e)
     })
     queue=result.then(()=>{})
@@ -499,7 +544,7 @@ export function createService(profile,options){
     },options.pollMs??15000)
     timer.unref()
   }
-  return {call,watch,resetCards:cards.reset,async close(){
+  return {call,watch,mediaTools:flow.tools,resetCards:()=>{cards.reset();flow.reset()},async close(){
     closed=true
     cards.reset()
     clearTimeout(timer)

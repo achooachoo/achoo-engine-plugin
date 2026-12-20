@@ -1,12 +1,12 @@
-import {uiEnabled,resource,receiptPage,cardResource,cardPage} from './runtime-ui.mjs'
-import {acceptsTicket,attach,cardEntry,cardTools} from './runtime-cards.mjs'
+import {uiEnabled,resource,receiptPage,cardResource,mediaResource,cardPage} from './runtime-ui.mjs'
+import {acceptsTicket,attach,appTools,cardEntry,cardTools} from './runtime-cards.mjs'
 import {createService} from './runtime-service.mjs'
 import {accepts,catalog,instructions,isObject,runtimeVersion} from './runtime-tools.mjs'
 
 const serverInfo={name:'achoo-local',version:runtimeVersion}
 const modern='2026-07-28',legacy=['2025-11-25','2025-06-18','2025-03-26']
 const versions=[modern,...legacy],prefix='io.modelcontextprotocol/'
-const initial=caps=>({capabilities:{tools:{},...(uiEnabled(caps)&&{resources:{}})},instructions})
+const initial=caps=>({capabilities:{tools:{listChanged:true},...(uiEnabled(caps)&&{resources:{}})},instructions})
 const limit=256*1024
 const badInput={ok:false,error:{code:'INVALID_INPUT',message:'请按工具或命令说明提供完整参数，不传凭据、路径或签名。'}}
 const error=(id,code,message,data)=>({jsonrpc:'2.0',id,error:{code,message,data}})
@@ -33,7 +33,7 @@ function parse(b){
 
 async function serve(input,write,tools){
   const active=new Map()
-  let handshake
+  let handshake,listed=''
   function dispatch(raw){
     let m
     try{m=parse(raw)}catch{return write(error(null,-32700,'Parse error'))}
@@ -67,6 +67,7 @@ async function serve(input,write,tools){
       const protocolVersion=legacy.includes(p.protocolVersion)?p.protocolVersion:legacy[0]
       for(const ctrl of active.values())if(ctrl.interactive)ctrl.abort()
       tools.resetCards()
+      listed=''
       handshake={protocolVersion,capabilities:p.capabilities}
       tools.watch()
       return reply({protocolVersion,serverInfo,...initial(p.capabilities)})
@@ -78,9 +79,10 @@ async function serve(input,write,tools){
     if(method==='ping')return reply({})
     if(!current&&!handshake)return write(error(id,-32002,'Initialize first'))
     const app=uiEnabled(current?caps:handshake.capabilities)
-    if(app&&method==='resources/list')return p.cursor===undefined?reply({resources:[cardResource]}):write(invalid(id))
+    if(app&&method==='resources/list')return p.cursor===undefined?reply({resources:tools.mediaTools().length?[cardResource,mediaResource]:[cardResource]}):write(invalid(id))
     if(app&&method==='resources/templates/list')return reply({resourceTemplates:[]})
     if(app&&method==='resources/read'){
+      if(p.uri===mediaResource.uri)return reply({contents:[{...cardPage(),uri:p.uri}]})
       if(p.uri===cardResource.uri)return reply({contents:[cardPage()]})
       // 缓存的旧工具描述仍可取新卡。新发现的地址另列，避免旧页面拒绝新增的选档动作。
       if(p.uri==='ui://achoo-local/cards-202.html')return reply({contents:[{...cardPage(),uri:p.uri}]})
@@ -89,19 +91,24 @@ async function serve(input,write,tools){
     }
     if(method==='tools/list'){
       tools.watch()
-      return p.cursor===undefined?reply({tools:app?cardTools:catalog}):write(invalid(id))
+      if(p.cursor!==undefined)return write(invalid(id))
+      const media=tools.mediaTools()
+      listed=JSON.stringify(media)
+      return reply({tools:app?[...cardTools,...appTools(media)]:[...catalog,...media]})
     }
     if(method!=='tools/call')return write(error(id,-32601,'Method not found'))
     const {name,arguments:args={}}=p
     const callback=name==='achoo_card'
     const interactive=app&&(callback||cardEntry(name))&&
+      !(['achoo_media_review','achoo_media_preferences'].includes(name)&&(args?.action==='chat'||args?.snapshotId))&&
+      !(name==='achoo_media_asset'&&args?.action==='website')&&
       !(name==='achoo_preferences'&&(args?.action==='chat'||args?.settingsId!==undefined))
     if(!(callback?app&&acceptsTicket(args):accepts(name,args))||
       Object.keys(p).some(k=>!['name','arguments','_meta'].includes(k)))return write(invalid(id))
     if(active.size>=32)return write(error(id,-32000,'Too many pending requests'))
     tools.watch()
     const ctrl=new AbortController()
-    ctrl.interactive=callback||['achoo_connect','achoo_preferences','achoo_asset','achoo_order','achoo_review','achoo_cancel'].includes(name)
+    ctrl.interactive=callback||cardEntry(name)||['achoo_media_cancel','achoo_media_delivery'].includes(name)||['achoo_connect','achoo_preferences','achoo_asset','achoo_order','achoo_review','achoo_cancel'].includes(name)
     active.set(id,ctrl)
     ctrl.done=tools.call(name,args,ctrl.signal,app,interactive).then(result=>{
       if(ctrl.signal.aborted)return
@@ -110,6 +117,11 @@ async function serve(input,write,tools){
       if(interactive)attach(out,name,result.card)
       if(current||handshake.protocolVersion!=='2025-03-26')out.structuredContent=value
       reply(out)
+      const latest=JSON.stringify(tools.mediaTools())
+      if(!current&&listed&&listed!==latest){
+        listed=latest
+        write({jsonrpc:'2.0',method:'notifications/tools/list_changed'})
+      }
     },()=>{if(!ctrl.signal.aborted)write(error(id,-32603,'Engine 未返回可核实的结果，请查原单。'))})
     .finally(()=>active.delete(id))
   }

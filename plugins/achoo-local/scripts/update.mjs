@@ -92,18 +92,21 @@ async function check(root,trust,endpoint,latest){
     if(!due(path.join(root,trust.prefix+'check')))return 'throttled'
     const bytes=await download(endpoint,trust.channel)
     const pkg=checked(bytes,trust)
+    need(pkg.version.startsWith(trust.line))
     if(patch(pkg.version)<=latest)return 'unchanged'
     install(root,trust,pkg,bytes)
     return 'staged'
   }catch{return 'rejected'}
 }
 
-async function select({version='2.0.4',root,trust:config}={},load){
+async function select({version='2.1.0',root,trust:config}={},load){
   const bundled={entry:new URL('./runtime.mjs',import.meta.url),version,source:'bundled',status:'disabled'}
   let selected=bundled
   try{
     const trust=pin(config)
     const floor=patch(version)
+    trust.line=version.slice(0,4)
+    if(trust.line==='2.1.')trust.prefix+='2.1-'
     directory(root,true)
     // 先固定已安装版本，稍后新下载的完整目录留给下次启动。
     const versions=fs.readdirSync(root).filter(x=>x.startsWith(trust.prefix))
@@ -111,7 +114,7 @@ async function select({version='2.0.4',root,trust:config}={},load){
       .map(Number).filter(n=>n>floor).sort((a,b)=>b-a)
     for(const n of versions){
       const dir=path.join(root,trust.prefix+n)
-      const current='2.0.'+n
+      const current=trust.line+n
       try{
         if(stat(dir+'.failed'))continue
         const files=inspect(dir,trust,current)

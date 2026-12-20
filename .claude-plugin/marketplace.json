@@ -6,9 +6,9 @@
   "plugins": [
     {
       "name": "achoo-local",
-      "description": "Achoo Engine 视频创作。用文字、图片和参考录音制作视频，在聊天中核对报价，跟进原单并取回成片。",
+      "description": "Achoo Engine 用文字、图片和参考音频制作视频。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置与用量，核价、查原单、取件。",
       "source": "./plugins/achoo-local"
     }
   ],
-  "description": "Achoo Engine 视频创作插件。"
+  "description": "Achoo Engine 用文字、图片和参考音频制作视频。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置与用量，核价、查原单、取件。"
 }

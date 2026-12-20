@@ -178,15 +178,15 @@ function verify(file,bytes,sha256,code){
   return s
 }
 
-async function saveFile(home,orderId,response){
+async function saveFile(home,orderId,response,mime='video/mp4'){
   requireThat(typeof orderId==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(orderId),'INVALID_INPUT')
   const valid=ok=>requireThat(ok,'DELIVERY_INVALID')
   valid(response?.status===200&&!response.redirected&&response.body&&!response.bodyUsed)
   const h=response.headers,length=h.get('content-length'),sha256=h.get('x-achoo-sha256')
-  valid(h.get('content-type')?.toLowerCase()==='video/mp4'&&[null,'identity'].includes(h.get('content-encoding'))&&
+  valid(['video/mp4','image/png'].includes(mime)&&h.get('content-type')?.toLowerCase()===mime&&[null,'identity'].includes(h.get('content-encoding'))&&
     !h.has('content-range')&&/^[1-9]\d{0,9}$/.test(length)&&Number(length)<=2**31&&/^[a-f0-9]{64}$/.test(sha256))
   const bytes=Number(length),dir=output(home),parent=directory(dir)
-  const file=path.join(dir,orderId+'.mp4'),part=path.join(dir,'.'+randomUUID()+'.part')
+  const file=path.join(dir,orderId+(mime==='image/png'?'.png':'.mp4')),part=path.join(dir,'.'+randomUUID()+'.part')
   const digest=hash()
   let fd,start,count=0
   try{
@@ -223,8 +223,73 @@ async function saveFile(home,orderId,response){
   }
 }
 
+// 新素材只允许本人指定的 Inbox 文件。确认卡不持有大文件，也不把系统路径交给模型。
+const mediaTypes={'.mp4':'video/mp4','.mov':'video/quicktime','.png':'image/png','.jpg':'image/jpeg',
+  '.jpeg':'image/jpeg','.webp':'image/webp','.wav':'audio/wav','.mp3':'audio/mpeg','.m4a':'audio/mp4',
+  '.flac':'audio/flac','.ogg':'audio/ogg'}
+const mb=1024*1024
+// 先做文件头与用途的基本核对，正式解码、时长、像素和来源校验仍由接收端完成。
+function matchesType(head,mime){
+  const magic=prefix=>head.subarray(0,prefix.length).toString('latin1')===prefix
+  const tag=head.subarray(4,8).toString('latin1')
+  const riff=kind=>magic('RIFF')&&head.subarray(8,12).toString('latin1')===kind
+  switch(mime){
+    case 'image/png':return magic('\x89PNG\r\n\x1a\n')
+    case 'image/jpeg':return magic('\xff\xd8\xff')
+    case 'image/webp':return riff('WEBP')
+    case 'audio/wav':return riff('WAVE')
+    case 'audio/flac':return magic('fLaC')
+    case 'audio/ogg':return magic('OggS')
+    case 'audio/mpeg':return magic('ID3')||head[0]===255&&(head[1]&224)===224
+    case 'video/quicktime':return ['ftyp','moov','mdat','wide','free'].includes(tag)
+    case 'audio/mp4':
+    case 'video/mp4':return tag==='ftyp'
+    default:return false
+  }
+}
+function inspectAsset(home,name,role){
+  checkHome(home)
+  requireThat(typeof name==='string'&&name.length>0&&name.length<=180&&name.isWellFormed()&&
+    !/[<>:"/\\|?*\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]|[. ]$/.test(name)&&
+    !/^(?:CON|AUX|NUL|PRN|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])\s*(?:\.|$)/i.test(name))
+  const mime=mediaTypes[path.extname(name).toLowerCase()]
+  const kind=role==='clone_source'?'video':role==='clone_voice'?'audio':'image'
+  requireThat(mime?.startsWith(kind+'/'),'MEDIA_FORMAT')
+  const file=path.join(home,'Achoo Engine','Inbox',name),info=regular(file),bytes=Number(info.size)
+  const max=role==='image_reference'?8:kind==='video'?200:kind==='audio'?50:20
+  requireThat(bytes>0&&bytes<=max*mb,'MEDIA_TOO_LARGE')
+  const sha256=read(file,info,fd=>{
+    const h=hash(),buf=Buffer.alloc(Math.min(bytes,mb))
+    for(let pos=0;pos<bytes;){
+      const n=fs.readSync(fd,buf,0,Math.min(buf.length,bytes-pos),pos)
+      requireThat(n>0)
+      if(pos===0)requireThat(n>=12&&matchesType(buf.subarray(0,n),mime),'MEDIA_FORMAT')
+      h.update(buf.subarray(0,n))
+      pos+=n
+    }
+    return h.digest('hex')
+  })
+  return {name,mime,bytes,sha256,part(offset,length){
+    requireThat(Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(length)&&length>0&&length<=786432&&offset+length<=bytes)
+    return read(file,info,fd=>{
+      const buf=Buffer.alloc(length)
+      requireThat(fs.readSync(fd,buf,0,length,offset)===length)
+      return buf
+    })
+  }}
+}
+
 export function createMedia({home=os.homedir(),choose=chooseFiles,arrange=arrangeFiles}={}){
   return {
+    inspect(name,role){
+      try{return inspectAsset(home,name,role)}
+      catch(e){throw e instanceof MediaError?e:new MediaError('MEDIA_PATH')}
+    },
+    async saveDelivery(orderId,{bytes,sha256,mime},body){
+      const headers=new Headers({'content-length':String(bytes),'x-achoo-sha256':sha256,'content-type':mime})
+      try{return await saveFile(home,orderId,{status:200,body,headers},mime)}
+      catch(e){throw e instanceof MediaError?e:new MediaError(e?.syscall?'MEDIA_PATH':'DELIVERY_INVALID')}
+    },
     async prepare(items){
       try{return await prepareFiles(home,choose,arrange,items)}
       catch(e){throw e instanceof MediaError?e:new MediaError('MEDIA_PATH')}

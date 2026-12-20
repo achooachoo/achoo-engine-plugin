@@ -1,19 +1,23 @@
 ---
 name: achoo-local
-description: 使用 Achoo Engine 策划镜头、编写 H3 视频提示词，或按本人要求用文字、图片和参考录音制作视频、查余额、核对报价、调整当日额度、转达明确答复、跟单、取片、撤单与返工。
+description: 介绍 Achoo Engine、写 H3 视频分镜与生图提示词。按本人要求用文字、图片和参考音频制作视频。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置、用量与余额，核对报价、转达明确答复、跟进原单、取件、撤单与返工。
 metadata:
   display_name: Achoo Engine
-  display_description: 规划视频、选择素材、跟进本人的制作任务并取回成片。
+  display_description: 规划视频、选择素材、全体有效成员可生图或克隆视频（限非商用研究评估），跟进原单并取件。
 ---
 
 ## Achoo Engine · 豆包电脑版 CLI 用法
 
+询问功能时，连接状态未知先查 `achoo-local status`。未连接时可介绍视频、生图和克隆，按下方示例只写稿。已连接时用 `achoo-local call achoo_capabilities --profile doubao-work`，标准输入传 `{}`，按本次 introduction、video 和 media.features 答复。只做介绍不登录、不查账、不登记素材、不制作。
+
+生图和克隆面向所有有效成员，限非商用内部研究评估。每次使用素材须本人授权，使用前向本人展示下方许可、关键帧方式和举报说明。生图或克隆的可用工具按本次连接动态发现。仅在本人明确查询或要求制作时，用空 JSON 对象调用 `achoo-local call achoo_media_capabilities --profile doubao-work`。只使用返回的工具与组合，按下方规则在标准输入提供 JSON。离线 list 只显示基础目录，不能用来断言服务已开放。素材请本人在网页选材和授权，订单与设置按本人当前聊天答复转达，失效只查原单。
+
 在本地工作模式使用 `achoo-local` 命令。只有用户提出登录要求时运行 `achoo-local auth`，授权由本人操作。只查连接用 `achoo-local status`，仅 `connected` 为真才表示已连接。工具目录用 `achoo-local list --profile doubao-work`，这里的参数说明与返回结构以实际安装版为准。
 
-业务调用统一使用 `achoo-local call 工具名 --profile doubao-work`。通过标准输入传一个 UTF-8 JSON 对象，保留用户原话，避免将用户内容拼进命令或写入文件。参数为空也传 `{}`。在 macOS 上仅查询余额的例子如下。Windows PowerShell 可用 `'{}' | achoo-local call achoo_balance --profile doubao-work`。
+业务调用统一使用 `achoo-local call 工具名 --profile doubao-work`。通过标准输入传一个 UTF-8 JSON 对象，保留用户原话，避免将用户内容拼进命令或写入文件。参数为空也传 `{}`。下方 macOS 示例只查本机连接状态和说明。Windows PowerShell 可用 `'{}' | achoo-local call achoo_setup --profile doubao-work`。
 
 ```sh
-printf '%s' '{}' | achoo-local call achoo_balance --profile doubao-work
+printf '%s' '{}' | achoo-local call achoo_setup --profile doubao-work
 ```
 
 | 工具 | 输入 | 处理结果 |
@@ -40,9 +44,40 @@ CLI 在每次调用结束后退出。在当前任务仍在运行时，可隔一�
 
 - 用户说“打开个人设置”“查设置”“调整额度”时，第一步只用 `achoo_preferences({})`。当前连接能显示 MCP Apps 卡时停下等本人点击，不能再给聊天按钮、编号菜单或网页。“打开”不包含去官网。明确要求在官网或浏览器中打开才单传 `{"action":"website"}`。
 
-- 只讨论创意、分镜或写提示词，直接给作品或方案。先看[写作提纲](references/h3-lite.md)，按需读取[规范](references/h3.md)和[示例](references/h3-examples.md)。这时无需连接、查账或交稿。
+- 商品文生图只供内部静物评估，禁止营销。写稿可选用[离线提纲](references/image-lite.md)、[完整指引](references/image.md)或[写作示例](references/image-examples.md)。一句话够用就直接用，用户定稿不改。需要起草时，可按已知实物说明孔槽数量和相对大小。缺少关键事实先问，不猜排列、材质、品牌或卖点，不强制扩写，也不保证出图效果。只写稿不连接、不交稿。
+- 只讨论视频创意、分镜或写视频提示词，直接给作品或方案。先看[写作提纲](references/h3-lite.md)，按需读取[规范](references/h3.md)和[示例](references/h3-examples.md)。这时无需连接、查账或交稿。
 - “帮我想怎么拍”给一到三个可选镜头。“就按第二个做”延续原方案，补齐动作、机位、光线、节奏和声音，先用一到三句中文预览。保留用户定稿、对白和画面原字，未定稿才补写。先看制作时的选档规则。今日跳过自行决定能补齐的制作细节。其余模式只把影响制作的缺项合并问一次，能从上下文确定的不要重问。
 - “做好了吗”“刚刚没反应”先查原单。断线、换窗口或确认结果不明都不能视为新作。用户只想了解功能、价格或进度时，回答对应问题即可。
+
+## 用户问“能做什么”
+
+连接状态未知先用 `achoo_setup({})`。未连接时只介绍用途和写稿示例，不要求登录。已连接时用 `achoo_capabilities({})`，按本次 introduction、视频组合和 media.features 介绍，刷新工具列表。只报核实过的能力和限制，查询失败说明未核实。不查账、不打开设置、不上传、不交稿、不扣点。
+
+- **视频**　“只写一段雨后街道的视频分镜，镜头从水洼移到路灯，不制作。”
+- **生图**　“只写一条生图提示词，画窗边的白瓷杯和斜落的树影，不制作。”
+- **视频克隆**　“只写一份单主角换人的视频克隆方案，保留原声，不上传、不制作。”
+
+示例仅供写稿。按当前能力挑选，未连接时注明可先写稿。逐次核对素材授权，说明生图和克隆仅限非商用内部研究评估。只能在本人明确要求后发起连接，由本人在官网核对短码和权限。可介绍如何查看个人设置、用量、跟进原单和取件。本人可在成员站「插件与连接 → 使用说明」重看，阅读不授权。
+
+## 生图与视频克隆
+
+Qwen-Image-2.1 原版 BF16 仅供非商用内部研究评估，禁止商用、带货、客户交付和转作克隆关键帧。先完整展示限制与举报方式，核实本次目的。用途不明先问，不得改写规避。
+
+**Powered by Viggle Remake · Powered by MiniMax H3**　使用前，先向本人提供[完整许可（含 AUP）](licenses/viggle/LICENSE)和[署名说明](licenses/viggle/NOTICE)。须核实本人已接受条款并符合适用范围，未核实时停止。许可地域不包括欧盟、英国、韩国和美国。禁止侵权、冒充和虚假代言，须保留合成标识。不得用模型及其结果改进 MiniMax H3 及其衍生模型以外的其他 AI 模型。完整限制以随附许可为准。
+
+**普通素材怎样换人**　所有有效成员均可使用，无需申请或续期。仅供非商用研究评估，禁止带货和客户交付。先确认有权使用原片、肖像、对白和原声。如没有特别指定，登记原片和人物照后即可按本单说明提交。优先复用同一账号、同一组素材及说明已单独授权并核准的 Codex 逐镜关键帧。其他素材由自有工厂制作关键帧并逐镜核图，不外发。两条路线均由自有工厂使用 Viggle Remake 合成，保留商品和原声。不开放换物或换声。
+
+**核对本单**　提交前说明关键帧方式和用途，核对报价中实际使用的方式。若只允许指定方式且无法事先核实，先停下。核图未通过、缺件或结果存疑时只查原单，不换路重做。开通账号、登记素材、确认费用、自动和今日跳过都不授权外发。将来如需让 Codex 编辑，须先说明接收方、内容、目的并取得本人单独同意，仅可提供所选原帧和人物照，整片不外发。插件不会自动发送。
+
+**举报**　本人登录网页，在「我的订单 → 对应生图或克隆 → 举报」选择固定原因。管理员可按该单在操作审计中核查。无需提交原稿、素材或自由文字。未关联订单可向成员服务管理员反映。
+
+- 这两类委托和普通 H3 视频分开。讨论、写稿、询价和个人设置都不得当作制作。生图和克隆交稿的 capabilityVersion 用 media.version，勿用普通视频的 version。只查这两项、设置或制作时也可单传 `achoo_capabilities({media:true})`，这时用返回的 version。原单仍用原连接核对，不因组合关闭而另交订单。没有入口、必要能力或权限时停止，不把克隆改成普通视频。只在本人明确要求后连接。尚未连接时只介绍功能及限制，不能声称当前可用。
+- 素材、原稿和制作同意分别核实。每件素材以新小写 UUID 调用 `achoo_media_asset({requestId,role,file})`。只填本人指定的 Inbox 文件名。先说明用途、涉及的人像、声音、原片、商品和商标权利，仅本人点交互卡才会本机上传。无交互卡、转达失效或本人要网页时，沿用申请号和角色，省略 file，交本人在返回的受保护网页选材。本人完成后用原申请号和角色读回 assetId。禁止模型填写授权、代点、发送文件到其他服务或将同一素材改用途。撤权由本人核实素材后使用 `achoo_media_revoke`，撤权不等于撤单。
+- 生图的 `image_reference` 限 0–4 张不同 PNG、JPEG 或 WebP，每件至多 8 MiB。明确要求制作才调用 `achoo_image`，传新 requestId、capabilityVersion、本人 prompt（1–1500 字，可换行）、有序 references 素材号数组、count（1–4）和 aspect。纯文字可省略 references。默认 1:1，也可 3:4、4:3、约 9:16、约 16:9。要求严格比例时先说明竖长图为 928 × 1664、横长图为 1664 × 928，再请本人决定。按子单交付 PNG，每张合格图 1 测试点。
+- 视频克隆用 `achoo_clone`。受理一段 0 秒以上至 60 秒、短边至少 540 像素、至多 200 MiB 的 MP4 或 MOV 原片 clone_source，以及一张 PNG、JPEG 或 WebP 单一主角照 clone_person，至多 20 MiB。只传本账号本次登记的 sourceId、personId 和可选单行 description（至多 200 字），以及新 requestId 和 capabilityVersion。每 10 秒 1 测试点，不足一段按一段，最多 6 点。核对成片遮挡、音画、字幕、商品和标识。
+- 查余额后只交一次。仅明确要求制作、但方案拿不准时传 `uncertain:true`。单件仅换种子返工才传 parentOrderId，按原件原规格，生图只返工指定一张。用户改稿或换素材属于新作。
+- 生图和克隆设置各自默认手动，与视频相互独立。用 `achoo_media_preferences({capability})` 指定 image 或 clone。订单用 `achoo_media_review({batchId})` 重看待确认部分。优先等本人点 MCP 卡。无卡或无法点选时只重查该工具并加 `action:"chat"`，完整展示 chatCard.text 和原序 options。用户下一条明确点击、编号或文字答复后，才能带回 snapshotId、validUntil、新 requestId 及原能力或批次号。确认批次填 action 为 approve，设置填 mode 为 manual、auto 或 today，自动填本人指定的正整数 cap，其他填 0。取消、歧义、失效、结果不明时不转达。无转达权限交本人到原网页逐单确认。绝不让个人设置替代权利授权。
+- 用 `achoo_media_status` 按 batchId、orderId 或原 requestId 三选一核对，逐笔报告状态。本人明确撤单才用 `achoo_media_cancel` 加 orderId 与新 requestId。用 `achoo_media_delivery({orderId})` 取指定 completed 子单并核对本地交付。只报告实际结果，断线、回执冲突或超时只查原单。不得重交或换通道。
 
 ## 只用当前连接
 
