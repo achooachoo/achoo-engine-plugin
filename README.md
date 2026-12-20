@@ -15,7 +15,7 @@
    - <a id="deepseek"></a>**DeepSeek Harness** 支持 Git 组合包时用 `git+https://github.com/achooachoo/achoo-engine-plugin.git#main`。也可导入完整仓库中含 `package.json` 的根目录。升级遵循宿主的提交号规则。**禁止把 `/agents/mcp` 当作安装包**，遇到 pnpm 405 先纠正安装来源。
    - <a id="codex"></a>**Codex** 首次运行 `codex plugin marketplace add achooachoo/achoo-engine-plugin`，已有同源市场改用 `codex plugin marketplace upgrade achoo-codex`。首次安装用 `codex plugin add achoo-local@achoo-codex`，已安装则从原市场更新。
    - <a id="claude"></a>**Claude Code** 首次运行 `claude plugin marketplace add achooachoo/achoo-engine-plugin`，已有同源市场改用 `claude plugin marketplace update achoo-claude`。首次安装用 `claude plugin install achoo-local@achoo-claude`，已安装则从原市场更新。
-   - <a id="doubao"></a>**豆包电脑版** 仅在支持 CLI 连接器导入且允许安装配套命令时导入 ZIP，由连接器按需安装 CLI。先核对命令来源与权限，参见[命令说明](doubao/skills/achoo-local/SKILL.md)。配套文件见发行仓库的 `distributions/` 目录。[achoo-local-doubao-2.0.2.zip](distributions/achoo-local-doubao-2.0.2.zip) · [achoo-local-cli-2.0.2.tgz](distributions/achoo-local-cli-2.0.2.tgz)
+   - <a id="doubao"></a>**豆包电脑版** 仅在支持 CLI 连接器导入且允许安装配套命令时导入 ZIP，由连接器按需安装 CLI。先核对命令来源与权限，参见[命令说明](doubao/skills/achoo-local/SKILL.md)。配套文件见发行仓库的 `distributions/` 目录。[achoo-local-doubao-2.0.3.zip](distributions/achoo-local-doubao-2.0.3.zip) · [achoo-local-cli-2.0.3.tgz](distributions/achoo-local-cli-2.0.3.tgz)
    - <a id="stdio"></a>**支持 stdio 的其他客户端** 将完整仓库放在固定目录。注册 `achoo-local`，命令为 `node`，参数依次为仓库内 `plugins/achoo-local/scripts/main.mjs` 的绝对路径、`serve`、`--profile`、当前客户端独享的稳定标识（1 至 48 个英文字母、数字、连字符或下划线）。加载[创作技能](plugins/achoo-local/skills/achoo-local/SKILL.md)及其 references，不能注册技能时直接读取。
    - <a id="remote"></a>**只能用远程 MCP** 且支持浏览器 OAuth 和动态注册时，在连接器中填 `https://engine.achooachoo.ai/agents/mcp`。该路径沿用网页选材、逐单确认和取片，无本机文件权限。
 
@@ -33,6 +33,8 @@
 确认制作、换档重报、改稿、撤单和个人设置都能在聊天里完成。Codex 和其他 Agent 都优先使用可点击的 MCP 交互卡。无法使用时，改由 Agent 展示同一内容的聊天转达卡，有按钮就点选，没有按钮就按卡片编号或明确文字答复。取消、中断或回执不明时停止操作，只查原单或当前设置。取片后核对 `Achoo Engine/Outbox`。
 
 当日自动额度默认关闭。要调整时说“打开 Achoo Engine 个人设置”。直接在聊天中选“仅新作”或“新作与合规返工”，核对额度和有效期，再明确启用。“当日全部”包括之后新增的可用测试点。选手动可立即关闭自动额度。
+
+2.0.3 修复了电脑与服务器有轻微时差时，已连接却打不开个人设置的问题。更新生效后可直接重试，无需为此重新登录。
 
 正式包在宿主允许时核验兼容的 2.0.x 签名更新，下次启动生效。将 `ACHOO_LOCAL_NO_UPDATE` 设为 `1` 并重启可回到随包运行时。技能、清单和启动器随原渠道升级，新增权限需本人同意。整体回退时保持关闭更新，使用原渠道已核对的 2.0.x 历史提交和配置备份。无法继续访问原单时停止操作，避免重复制作。
 

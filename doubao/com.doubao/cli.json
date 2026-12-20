@@ -3,7 +3,7 @@
     "achoo-local": {
       "install": {
         "default": [
-          "npm install --global --ignore-scripts --no-audit --no-fund https://raw.githubusercontent.com/achooachoo/achoo-engine-plugin/main/distributions/achoo-local-cli-2.0.2.tgz"
+          "npm install --global --ignore-scripts --no-audit --no-fund https://raw.githubusercontent.com/achooachoo/achoo-engine-plugin/main/distributions/achoo-local-cli-2.0.3.tgz"
         ]
       },
       "statusMatchRegex": "\"connected\"\\s*:\\s*true\\b",

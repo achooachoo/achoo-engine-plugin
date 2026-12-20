@@ -62,7 +62,7 @@ const selection=(mode,cap)=>mode==='manual'?cap===0:
   ['auto','skip'].includes(mode)&&(cap==='all'||positive(cap)&&cap<=1000000)
 
 // 只投影可展示的字段。保存时按原来的截止时间核对，重读不得给旧卡续期。
-function settingsView(data,grant,deadline=data.validUntil){
+function settingsView(data,grant,date,deadline){
   const {connectionId,expiresAt}=grant
   const {chat,preference:p,available,validUntil}=data
   check(exact(data,['preference','available','chat','validUntil'])&&exact(chat,['available','enabled','revision'])&&
@@ -71,13 +71,19 @@ function settingsView(data,grant,deadline=data.validUntil){
   const {revision,mode,cap,firstDone,spent,until}=p
   const now=Date.now(),midnight=(Math.floor((now+28800000)/86400000)+1)*86400000-28800000
   const limit=Math.min(midnight,Date.parse(expiresAt))
-  check(positive(validUntil)&&now<validUntil&&validUntil<=Math.min(now+300000,limit),'NETWORK')
+  check(positive(validUntil)&&now<validUntil&&validUntil<=limit,'NETWORK')
+  // 只用本次响应的规范 HTTP Date 佐证小幅时差。Date 向下取整到秒，不能据此延长卡片或签名。
+  const sent=Date.parse(date),skew=5000,ttl=300000
+  const recent=Math.abs(sent-now)<=skew&&new Date(sent).toUTCString()===date
+  if(validUntil>now+ttl)check(recent&&validUntil<=sent+ttl+999&&validUntil<=now+ttl+skew,'NETWORK')
   check(uuid(revision)&&typeof firstDone==='boolean'&&Number.isSafeInteger(available)&&available>=0&&selection(mode,cap)&&
     Number.isSafeInteger(spent)&&spent>=0&&spent<=1000000&&(firstDone||spent===0),'NETWORK')
   if(mode==='manual')check(spent===0&&until===null,'NETWORK')
   else check((cap==='all'||spent<cap)&&typeof until==='string'&&Date.parse(until)<=limit&&
     Date.parse(until)>=validUntil&&new Date(until).toISOString()===until,'NETWORK')
-  check(now<deadline&&deadline<=validUntil,'VERSION_CHANGED')
+  const end=Math.min(validUntil,now+ttl)
+  deadline??=end
+  check(now<deadline&&deadline<=end&&(!recent||sent<deadline),'VERSION_CHANGED')
   const preference={firstDone,mode,cap,spent,until}
   const binding=['achoo-settings-view-v1',connectionId,chat.revision,revision,preference,available,deadline]
   const settingsId=createHash('sha256').update(JSON.stringify(binding)).digest('hex')
@@ -181,7 +187,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
   const bridge=bindClient(url,auth,controller)
 
   // 操作名和目标站点只能来自本模块。失败时不重发，任何错误都不回传服务端正文。
-  async function post(action,body,{session,active=signal}={}){
+  async function post(action,body,{session,active=signal,withDate=false}={}){
     try{
       session??=await auth.acquire(false)
       check(!active.aborted,'CLOSED')
@@ -209,7 +215,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       const result=await readJson(res,action==='review'?262144:65536)
       const raw=JSON.stringify(result)
       check(object(result)&&!raw.includes(session.access)&&!raw.includes(session.refresh),'NETWORK')
-      return result
+      return withDate?{data:result,date:res.headers.get('date')}:result
     }catch(e){throw safeError(e)}
   }
 
@@ -270,9 +276,9 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
     const session=await auth.acquire(false),current={session,active}
     const grant=await state(current)
     check(grant.chat?.enabled===true,'PERMISSION')
-    const data=await post('state',{action:'preferences'},current)
+    const {data,date}=await post('state',{action:'preferences'},{...current,withDate:true})
     check(!active.aborted,'CLOSED')
-    const view=settingsView(data,grant,deadline)
+    const view=settingsView(data,grant,date,deadline)
     return {view,grant,revision:data.preference.revision,session}
   }
   async function preferences(options){
@@ -301,9 +307,10 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       check(validUntil>Date.now(),'VERSION_CHANGED')
       const data=['achoo-chat-settings-v1',connectionId,chatRevision,revision,mode,cap,validUntil,requestId]
       const signature=session.sign(Buffer.from(JSON.stringify(data)))
-      const result=await post('approve',{action:'chat-settings',chatRevision,revision,mode,cap,validUntil,requestId,signature},current)
+      const {data:result,date}=await post('approve',{action:'chat-settings',chatRevision,revision,mode,cap,validUntil,requestId,signature},
+        {...current,withDate:true})
       check(!active.aborted,'CLOSED')
-      const saved=settingsView(result,latest)
+      const saved=settingsView(result,latest,date)
       const p=saved.preference
       check(result.preference.revision!==revision&&p.mode===mode&&p.cap===cap&&p.spent===0&&
         p.firstDone===view.preference.firstDone,'NETWORK')
