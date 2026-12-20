@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto'
 import {cardGuide,catalog,digest,isObject,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
 import {chatCard} from './runtime-ui.mjs'
 import {createCards,orderCard} from './runtime-cards.mjs'
-import {preferences} from './runtime-preferences.mjs'
+import {preferences,preferredTier,snapshot} from './runtime-preferences.mjs'
 
 const scopes=['achoo.read','achoo.create','achoo.delivery','achoo.local']
 const hints={
@@ -83,6 +83,13 @@ async function capabilities(c){
   const guide=guideOf(v.guide)
   if(guide)video.guide=guide
   return {version,actions:actions.filter(name=>catalog.some(t=>t.name===name)),video,...(!guide&&{outline})}
+}
+async function selection(c,chat,signal){
+  const settings=chat.enabled&&typeof c.preferences==='function'?snapshot(await c.preferences({signal})):null
+  const mode=settings?.preference.mode,priority=preferredTier(mode)
+  if(priority)return {policy:'today',priority,nextStep:'本人指定优先，否则由 Agent 决定制作细节和选档，免逐单确认。'}
+  if(mode==='auto_first')return {policy:'auto',nextStep:'未指定时推荐并代选，有把握时传 recommendation。拿不准先问，返工或超限等本人确认。'}
+  return {policy:'manual',nextStep:'未指定时先推荐并等本人选档。旧设置的扣点规则保持不变。'}
 }
 async function balance(c){
   const b=pick(await invoke(c,'achoo_balance'),['limit','reserved','used','available','currency','realPayment'])
@@ -312,15 +319,39 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
     const quoted=p.capabilityVersion??version
     check(!quoted||cap.version===quoted,'VERSION_CHANGED')
     active()
-    check(Object.hasOwn(cap.video.prices,p.tier)&&cap.video.combinations.some(x=>
-      (p.images?.length||x.input==='text')&&x.tiers?.includes(p.tier)),'TIER_UNAVAILABLE')
-    check((await balance(c)).available>=cap.video.prices[p.tier],'INSUFFICIENT_BALANCE')
+    // 代选只在本机完成。服务端仍收到明确档位，按原规则复查报价、返工、可用点数和授权。
+    const {recommendation,inputKind,...order}=p
+    let funds
+    const {prices,combinations}=cap.video
+    const input=p.images?.length?inputKind:'text'
+    const supported=tier=>Object.hasOwn(prices,tier)&&combinations.some(x=>
+      (input?x.input===input:x.input!=='text')&&Array.isArray(x.tiers)&&x.tiers.includes(tier))
+    if(!order.tier&&p.parentOrderId){
+      const parent=await status({orderId:p.parentOrderId})
+      check(parent.status==='completed'&&parent.tier,'APPROVAL_MISMATCH')
+      order.tier=parent.tier
+    }
+    if(!order.tier){
+      const {policy,priority}=await selection(c,chat,signal)
+      if(!input)return {status:'clarify',nextStep:'请按已登记素材的实际用途补齐 inputKind，尚未交稿。'}
+      if(priority){
+        const options=[priority,'balanced','fast','quality'].filter(supported)
+        check(options.length,'TIER_UNAVAILABLE')
+        funds=await balance(c)
+        order.tier=options.find(key=>prices[key]<=funds.available)
+        check(order.tier,'INSUFFICIENT_BALANCE')
+      }else if(policy==='auto'&&recommendation&&supported(recommendation))order.tier=recommendation
+      else return {status:'clarify',...(recommendation&&supported(recommendation)&&{recommendation}),
+        nextStep:'请推荐合适的档位，并等本人选择。尚未提交制作。'}
+    }
+    check(supported(order.tier),'TIER_UNAVAILABLE')
+    check((funds??await balance(c)).available>=prices[order.tier],'INSUFFICIENT_BALANCE')
     active()
     // 各进程原子占用请求号。中途退出只允许查原单，不会自动再交或再请本人批准。
     if(!journal.claim(connectionId,requestId))return recover()
     let raw
     try{
-      raw=await invoke(c,'achoo_order',{...p,capabilityVersion:cap.version})
+      raw=await invoke(c,'achoo_order',{...order,capabilityVersion:cap.version})
     }catch(e){
       if(['VERSION_CHANGED','INVALID_INPUT','UNAVAILABLE_NO_ORDER','NOT_FOUND','SELECTION_CHANGED','TIER_UNAVAILABLE'].includes(e.code)){
         journal.forget(connectionId,null,requestId)
@@ -381,6 +412,11 @@ export function createService(profile,options){
   async function run(name,p,signal,app,interactive){
     check(!closed&&!signal?.aborted,'CLOSED')
     if(name==='achoo_card')check(interactive,'INVALID_INPUT')
+    if(name==='achoo_order'&&p.intent==='uncertain'){
+      const text='请先确认是否要制作。尚未提交制作。'
+      const value={status:'clarify',nextStep:text}
+      return interactive?{value,card:{kind:'notice',title:'需要确认',text,actions:[]}}:value
+    }
     const click=cards.begin(name,p)
     if(name==='auto'&&!(await loadJournal())?.has())return {items:[]}
     const setup={version:runtimeVersion,outline,ui:app?'mcp-app':'text',connected:false}
@@ -406,10 +442,18 @@ export function createService(profile,options){
       const page=click?.action==='dismiss'?
         {kind:'notice',title:'已关闭设置卡',text:'没有更改设置。',value:{dismissed:true}}:
         await preferences(c,state,chat.enabled,p,click,origin,signal)
-      return interactive?cards.issue(page,state):page.value
+      if(!interactive)return page.value
+      // 主模型只接收状态与等待指令。按钮、文本和降级选项留在组件中，避免宿主再画一张菜单。
+      const response=cards.issue(page,state)
+      if(response.value.chatCard){
+        const {chatCard,settingsId,validUntil,...view}=response.value
+        response.value={...view,nextStep:'个人设置已交给 MCP Apps。等待本人操作，不要复述选项或另发聊天卡。若本人反馈无卡或无法点击，只重查 action=chat，绝不重放保存。'}
+      }
+      return response
     }
     if(name==='achoo_capabilities'){
       const value=await capabilities(c)
+      if(p.forProduction)value.selection=await selection(c,chat,signal)
       last={connectionId,version:value.version}
       return value
     }

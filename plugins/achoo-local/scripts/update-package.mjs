@@ -48,8 +48,8 @@ export const allowed=name=>required.includes(name)||extras.test(name)
 // 规范顺序绑定版本、权限契约、频道、文件名、长度边界和文件内容。
 function manifest(version,channel,names,bytesFor){
   const revision=patch(version)
-  // 2.0.2 和 2.0.3 锁定 18 件，旧包仍可复核，后续补丁仍走兼容扩展规则。
-  if(revision===2||revision===3)need(names.length===required.length+2&&names.includes('runtime-cards.mjs')&&names.includes('runtime-preferences.mjs'))
+  // 2.0.2 至 2.0.4 锁定 18 件，旧包仍可复核，后续补丁仍走兼容扩展规则。
+  if(revision>=2&&revision<=4)need(names.length===required.length+2&&names.includes('runtime-cards.mjs')&&names.includes('runtime-preferences.mjs'))
   need(['stable','preview'].includes(channel)&&names.length<=32)
   need(required.every(n=>names.includes(n)))
   let total=0

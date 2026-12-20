@@ -119,14 +119,14 @@ export function receiptPage(){
   return {uri,mimeType,text,_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}
 }
 
-export const cardResource={uri:'ui://achoo-local/cards-202.html',mimeType,name:'Achoo Engine 交互卡'}
+export const cardResource={uri:'ui://achoo-local/cards-204.html',mimeType,name:'Achoo Engine 交互卡'}
 
 // 按宿主握手选择卡内回调或只读聊天卡。票据留在按钮闭包内，只发给握手来源。
 function cardView(version){
   const get=id=>document.getElementById(id)
   const title=get('title'),detail=get('detail'),actions=get('actions'),hint=get('hint'),clock=get('clock')
   const names=['confirm','choose','edit','cancel','cancelConfirm','back','preferences','refresh','native','dismiss','status',
-    'auto','skip','manual','ten','custom','all','save']
+    'auto','skip','manual','ten','custom','all','save','balanced','fast','quality']
   const states={queued:'排队中',waiting_for_card:'等待显卡',needs_confirmation:'待本人确认',running:'正在制作',
     delivery_pending:'正在交付',completed:'已交付',failed:'制作失败',cancelled:'已撤单',cancelling:'正在撤单',
     clarify:'还需补充信息',needs_reconciliation:'结果待核实',rejected:'未受理'}
@@ -343,7 +343,7 @@ button.confirm,button.preferences,button.save{background:var(--accent);color:#1a
 button{text-wrap:balance;word-break:keep-all}
 button.confirm,button.ten,button.all,button.save{flex-basis:100%}
 button.choose{flex-basis:46%;align-self:stretch}
-.settings+#actions button:is(.back,.refresh,.dismiss){flex:1 1 0;padding-inline:3px;font-size:13px}
+section:has(.settings)+#actions button:is(.back,.refresh,.dismiss){flex:1 1 0;padding-inline:3px;font-size:13px}
 .amount{display:flex;flex-basis:100%;gap:8px;flex-wrap:wrap;min-width:0}
 .amount input{flex:3 1 120px;min-width:0;max-width:100%;border:1px solid var(--sub);border-radius:10px;background:transparent;color:inherit;font:inherit;padding:7px 10px}
 .amount input[aria-invalid=true]{border-color:var(--red)}
@@ -353,7 +353,14 @@ button:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
 button:enabled:active{transform:translateY(1px)}
 button:disabled{cursor:default;opacity:.52}
 button:focus-visible,input:focus-visible{outline:3px solid light-dark(#1966ca,#89c3ff);outline-offset:2px}
-@media(max-width:590px){button.auto,button.skip{flex-basis:46%}button.manual{flex-basis:100%}}
+section:has(.settings)+#actions button:is(.manual,.auto,.skip){flex:1 1 27%;min-height:44px;border-color:var(--line)}
+section:has(.settings)+#actions button:is(.manual,.auto,.skip)+button.refresh{flex-basis:48%}
+section:has(.settings)+#actions button.refresh+button.dismiss{flex-basis:44%}
+p.settings{line-height:1.75;max-height:none}
+section:has(.settings)+#actions button:is(.manual,.auto,.skip){background:var(--pad)}
+p.settings::first-line{font-weight:650}
+section:has(.settings)+#actions button.auto,section:has(.settings)+#actions button.skip{border-color:var(--line)}
+@media(max-width:340px){section:has(.settings)+#actions button:is(.manual,.auto,.skip){flex-basis:100%}}
 @media(max-width:430px){main{padding:13px}#actions{gap:6px}button{padding:8px 6px;font-size:13px}}
 @media(pointer:coarse){button{min-height:44px}}
 </style></head>

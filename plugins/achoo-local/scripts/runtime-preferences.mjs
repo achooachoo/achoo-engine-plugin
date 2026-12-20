@@ -1,36 +1,56 @@
 import {randomUUID} from 'node:crypto'
 import {digest,interactionGuide} from './runtime-tools.mjs'
 
-const modes={manual:'手动确认',auto:'仅新作自动',skip:'新作及合规返工自动'}
-const amount=cap=>cap==='all'?'当日全部可用点数（含新增点数）':cap+' 测试点'
-const rules='首单仍需明确确认。自动额度仅限本连接，最晚到北京时间次日零点。改额度后旧单首次返工须重新确认。'
-const guide=interactionGuide+'先展示本人当前设置。选择手动可直接关闭。自动须先选仅新作或含合规返工，再选 10 点、自定点数或当日全部（含新增点数）。复述范围、额度和时效，等本人明确启用。'+rules
+const modes={manual:'手动',auto_first:'自动',today_first:'今日跳过 · 均衡优先',today_fast:'今日跳过 · 快速优先',today_quality:'今日跳过 · 高质量优先',
+  auto:'旧版 · 新作自动',today:'旧版 · 今日跳过',skip:'旧版 · 新作和部分返工自动'}
+const rules='仅此连接，最晚到北京时间次日零点，随时可恢复手动。'
+const automatic='Agent 推荐并选档，首单起自动做限额内的新作。返工、超限或拿不准时先问你。'
+const today='Agent 全权决定。首单和返工（含旧单）都免确认。不限点数，可能用完余额和今日新增点数。'
+const priorities={balanced:'today_first',fast:'today_fast',quality:'today_quality'}
+export const preferredTier=mode=>Object.keys(priorities).find(k=>priorities[k]===mode)
+const guide=interactionGuide+'只显示一张卡。保存成功只报告新模式、偏好、范围和时效，不再弹出选项。手动立即生效。自动和今日跳过从首单起生效。自动只接受本人指定的正整数上限。今日跳过不设上限。选今日跳过再展示 chatCard.today 的内容和选项，改档只预览，明确启用才保存。默认均衡优先 today_first，也可选快速 today_fast 或高质量 today_quality。先说清适用范围、点数和时效，等本人明确启用。'+rules
 const back=['back','重新选择'],refresh=['refresh','刷新设置'],dismiss=['dismiss','关闭卡片']
 const count=n=>Number.isSafeInteger(n)&&n>=0
 const future=time=>Number.isSafeInteger(time)&&time>Date.now()
-function snapshot(r){
+export function snapshot(r){
   const {settingsId,validUntil,available,preference}=r
   const {firstDone,mode,cap,spent,until}=preference
   if(!digest(settingsId)||!future(validUntil)||!count(available)||typeof firstDone!=='boolean'||!count(spent)||
     !(mode==='manual'?cap===0&&spent===0&&until===null:
-      ['auto','skip'].includes(mode)&&(cap==='all'||count(cap)&&cap>spent&&cap<=1000000)&&
+      (mode==='today'||preferredTier(mode)?cap==='all':
+       ['auto','skip','auto_first'].includes(mode)&&(cap==='all'?mode!=='auto_first':count(cap)&&cap>spent&&cap<=1000000))&&
       typeof until==='string'&&Date.parse(until)>=validUntil))throw Error('APPROVAL_MISMATCH')
   return {settingsId,validUntil,available,preference:{firstDone,mode,cap,spent,until}}
 }
 
 function page(data,saved=false){
   const {preference:r,available}=data
-  const title=saved?'设置已更新':'今日自动额度'
-  const active=r.mode!=='manual'
-  const text='当前为'+modes[r.mode]+'，可用 '+available+' 测试点。'+
-    (active?'\n额度为'+amount(r.cap)+'，已用 '+r.spent+' 点。到期时间为北京时间 '+
-      new Date(Date.parse(r.until)+28800000).toISOString().slice(0,16).replace('T',' ')+'。':'')+'\n'+rules
-  const buttons=active?[['manual','恢复手动确认']]:[]
-  if(available>0)buttons.push(['auto',modes.auto],['skip',modes.skip])
+  const title=saved?'设置已更新':'个人设置'
+  const legacy=['auto','skip','today'].includes(r.mode)
+  const current=legacy&&r.mode==='auto'&&r.cap==='all'?'旧版 · 新作自动（全额）':modes[r.mode]
+  const detail=r.mode==='manual'?'':
+    '已自动使用 '+r.spent+' 点'+(r.cap==='all'?'（含今日新增可用点数）':' / 上限 '+r.cap+' 点')+
+    '，到北京时间 '+new Date(Date.parse(r.until)+28800000).toISOString().slice(5,16).replace('T',' ')+'。'
+  const text='当前为'+current+' · 可用 '+available+' 点'+(detail?'\n'+detail:'')+
+    (legacy?'\n沿用旧设置。要从首单起免确认，请重新选择并启用。':'')+
+    (available?'\n手动 · 每笔确认，Agent 推荐，你选档\n自动 · '+automatic+'\n今日跳过 · '+(preferredTier(r.mode)?current.split(' · ')[1]:'默认均衡优先')+'，可改。'+today:'\n可用点数不足，暂不能启用免确认。')+'\n'+rules
+  const buttons=[['manual','手动']]
+  if(available>0)buttons.push(['auto','自动'],['skip','今日跳过'])
   buttons.push(refresh,dismiss)
-  const chatCard={text,options:buttons.map(([_,label])=>label)}
+  const panel=todayPanel(preferredTier(r.mode))
+  const chatCard={text,options:buttons.map(([_,label])=>label),...(available>0&&{
+    today:{text:panel.text,options:[...panel.buttons,back,refresh,dismiss].map(([_,label])=>label)}
+  })}
   return {kind:'settings',title,text,buttons,record:{data},until:data.validUntil,
     value:{...data,...(saved&&{saved}),chatCard,nextStep:guide}}
+}
+
+function todayPanel(tier='balanced'){
+  const mode=priorities[tier]
+  const buttons=Object.entries(priorities).map(([key,value])=>
+    [key,(key===tier?'✓ ':'')+modes[value].split(' · ')[1]])
+  buttons.push(['save','确认今日跳过'])
+  return {mode,buttons,text:modes[mode]+'。你指定档位时按你说的做。'+today+'\n'+rules}
 }
 
 function step({action,amount:input,record:{data,mode,cap}}){
@@ -38,18 +58,21 @@ function step({action,amount:input,record:{data,mode,cap}}){
   const panel=(title,text,buttons,selection)=>({kind:'settings',title,text,buttons:[...buttons,back,refresh,dismiss],
     record:{data,...selection},until:validUntil,value:{nextStep:'请本人在卡片中继续选择，尚未更改设置。'}})
   if(action==='back')return page(data)
-  if(action==='auto'||action==='skip'){
+  if(action==='skip'||Object.hasOwn(priorities,action)){
+    const pick=todayPanel(action==='skip'?preferredTier(data.preference.mode):action)
+    return panel('今日跳过 · 选择偏好',pick.text,pick.buttons,{mode:pick.mode,cap:'all'})
+  }
+  if(action==='auto'){
     const buttons=[]
     if(available>=10)buttons.push(['ten','10 点'])
-    buttons.push(['custom','使用自定点数'],['all','当日全部（含新增）'])
-    return panel('选择今日额度',modes[action]+'。可用 '+available+' 点，请填写 1 至 '+Math.min(available,1000000)+
-      ' 的整数或选择下方额度。',buttons,{mode:action})
+    buttons.push(['custom','使用自定点数'])
+    return panel('自动用多少点？',automatic+'可用 '+available+' 点，请填写 1 至 '+Math.min(available,1000000)+
+      ' 的整数或选择下方额度。',buttons,{mode:'auto_first'})
   }
-  if(['all','ten','custom'].includes(action)){
-    const limit=action==='all'?'all':action==='ten'?10:Number(input)
-    if(limit!=='all'&&limit>available)return panel('额度超过可用余额','当前可用 '+available+' 点，请重新选择。',[])
-    return panel('确认启用自动额度',modes[mode]+' · '+amount(limit)+'。不会更改档位。'+
-      (limit==='all'?'今天后续新增的点数也可自动使用。':'')+'\n'+rules,[['save','确认启用']],{mode,cap:limit})
+  if(['ten','custom'].includes(action)){
+    const limit=action==='ten'?10:Number(input)
+    if(mode!=='auto_first'||!Number.isSafeInteger(limit)||limit<1||limit>Math.min(available,1000000))return panel('请核对点数','当前可用 '+available+' 点，请重新选择。',[])
+    return panel('开启自动？','本次设置累计最多自动用 '+limit+' 点。'+automatic+'\n'+rules,[['save','确认启用自动']],{mode,cap:limit})
   }
   if(action!=='save'&&action!=='manual')throw Error('INVALID_INPUT')
   return {save:{settingsId:data.settingsId,validUntil,requestId:randomUUID(),
@@ -58,7 +81,7 @@ function step({action,amount:input,record:{data,mode,cap}}){
 
 // 交互卡和文字共用同一快照及签名通道。页面只应本人要求打开。
 export async function preferences(c,state,enabled,p,click,origin,signal){
-  if(p.action==='open'||click?.action==='preferences'){
+  if(p.action==='website'||click?.action==='preferences'){
     const url=state.preferencesUrl
     if(url!==origin+'/portal/#local='+state.connectionId)throw Error('PERMISSION')
     await c.openPage(url)
@@ -75,6 +98,7 @@ export async function preferences(c,state,enabled,p,click,origin,signal){
   if(click&&click.action!=='refresh'){
     const next=step(click)
     if(!next.save)return next
+    if(next.save.mode==='manual'&&click.record.data.preference.mode==='manual')return page(click.record.data)
     p=next.save
   }
   if(!p.settingsId){

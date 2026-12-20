@@ -82,6 +82,8 @@ async function serve(input,write,tools){
     if(app&&method==='resources/templates/list')return reply({resourceTemplates:[]})
     if(app&&method==='resources/read'){
       if(p.uri===cardResource.uri)return reply({contents:[cardPage()]})
+      // 缓存的旧工具描述仍可取新卡。新发现的地址另列，避免旧页面拒绝新增的选档动作。
+      if(p.uri==='ui://achoo-local/cards-202.html')return reply({contents:[{...cardPage(),uri:p.uri}]})
       // 兼容宿主已缓存的 2.0.1 只读回执，不再主动推荐。
       return p.uri===resource.uri?reply({contents:[receiptPage()]}):write(invalid(id))
     }
@@ -92,7 +94,8 @@ async function serve(input,write,tools){
     if(method!=='tools/call')return write(error(id,-32601,'Method not found'))
     const {name,arguments:args={}}=p
     const callback=name==='achoo_card'
-    const interactive=app&&(callback||cardEntry(name))
+    const interactive=app&&(callback||cardEntry(name))&&
+      !(name==='achoo_preferences'&&(args?.action==='chat'||args?.settingsId!==undefined))
     if(!(callback?app&&acceptsTicket(args):accepts(name,args))||
       Object.keys(p).some(k=>!['name','arguments','_meta'].includes(k)))return write(invalid(id))
     if(active.size>=32)return write(error(id,-32000,'Too many pending requests'))

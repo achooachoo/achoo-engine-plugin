@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "achoo-local",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Achoo Engine 视频创作。用文字、图片和参考录音制作视频，在聊天中核对报价，跟进原单并取回成片。",
   "extensions": {
     "com.openai": {

@@ -58,7 +58,9 @@ function displayCard(c){
 }
 
 const exact=(value,keys)=>object(value)&&Reflect.ownKeys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k))
-const selection=(mode,cap)=>mode==='manual'?cap===0:
+const delegated=mode=>['today_first','today_fast','today_quality'].includes(mode)
+const selection=(mode,cap)=>mode==='manual'?cap===0:mode==='today'||delegated(mode)?cap==='all':
+  mode==='auto_first'?positive(cap)&&cap<=1000000:
   ['auto','skip'].includes(mode)&&(cap==='all'||positive(cap)&&cap<=1000000)
 
 // 只投影可展示的字段。保存时按原来的截止时间核对，重读不得给旧卡续期。
@@ -77,7 +79,8 @@ function settingsView(data,grant,date,deadline){
   const recent=Math.abs(sent-now)<=skew&&new Date(sent).toUTCString()===date
   if(validUntil>now+ttl)check(recent&&validUntil<=sent+ttl+999&&validUntil<=now+ttl+skew,'NETWORK')
   check(uuid(revision)&&typeof firstDone==='boolean'&&Number.isSafeInteger(available)&&available>=0&&selection(mode,cap)&&
-    Number.isSafeInteger(spent)&&spent>=0&&spent<=1000000&&(firstDone||spent===0),'NETWORK')
+    Number.isSafeInteger(spent)&&spent>=0&&(mode==='today'||delegated(mode)||spent<=1000000)&&
+    (firstDone||spent===0||mode==='auto_first'||delegated(mode)),'NETWORK')
   if(mode==='manual')check(spent===0&&until===null,'NETWORK')
   else check((cap==='all'||spent<cap)&&typeof until==='string'&&Date.parse(until)<=limit&&
     Date.parse(until)>=validUntil&&new Date(until).toISOString()===until,'NETWORK')
