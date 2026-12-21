@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "achoo-local",
-  "version": "2.1.0",
-  "description": "Achoo Engine 用文字、图片和参考音频制作视频。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置与用量，核价、查原单、取件。",
+  "version": "2.2.0",
+  "description": "Achoo Engine 用文字、图片和参考音频批量制作视频，支持取景。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置、每日限额、用量和原单交付。",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "Achoo Engine",
-        "shortDescription": "用文字、图片和参考音频制作视频。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置与用量，核价、查原单、取件。",
+        "shortDescription": "用文字、图片和参考音频批量制作视频，支持取景。所有有效成员可生图、克隆视频（仅限非商用研究评估）。查看个人设置、每日限额、用量和原单交付。",
         "brandColor": "#12735A",
         "composerIcon": "./assets/icon.png",
         "logo": "./assets/icon.png"

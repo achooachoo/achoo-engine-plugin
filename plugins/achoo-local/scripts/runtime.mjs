@@ -1,7 +1,7 @@
 import {uiEnabled,resource,receiptPage,cardResource,mediaResource,cardPage} from './runtime-ui.mjs'
 import {acceptsTicket,attach,appTools,cardEntry,cardTools} from './runtime-cards.mjs'
 import {createService} from './runtime-service.mjs'
-import {accepts,catalog,instructions,isObject,runtimeVersion} from './runtime-tools.mjs'
+import {accepts,catalog,fullMedia,instructions,isObject,runtimeVersion} from './runtime-tools.mjs'
 
 const serverInfo={name:'achoo-local',version:runtimeVersion}
 const modern='2026-07-28',legacy=['2025-11-25','2025-06-18','2025-03-26']
@@ -84,7 +84,7 @@ async function serve(input,write,tools){
     if(app&&method==='resources/read'){
       if(p.uri===mediaResource.uri)return reply({contents:[{...cardPage(),uri:p.uri}]})
       if(p.uri===cardResource.uri)return reply({contents:[cardPage()]})
-      // 缓存的旧工具描述仍可取新卡。新发现的地址另列，避免旧页面拒绝新增的选档动作。
+      // 缓存的旧工具描述仍可取新卡。新发现的地址另列，旧地址不再提供订单操作。
       if(p.uri==='ui://achoo-local/cards-202.html')return reply({contents:[{...cardPage(),uri:p.uri}]})
       // 兼容宿主已缓存的 2.0.1 只读回执，不再主动推荐。
       return p.uri===resource.uri?reply({contents:[receiptPage()]}):write(invalid(id))
@@ -100,15 +100,13 @@ async function serve(input,write,tools){
     const {name,arguments:args={}}=p
     const callback=name==='achoo_card'
     const interactive=app&&(callback||cardEntry(name))&&
-      !(['achoo_media_review','achoo_media_preferences'].includes(name)&&(args?.action==='chat'||args?.snapshotId))&&
-      !(name==='achoo_media_asset'&&args?.action==='website')&&
-      !(name==='achoo_preferences'&&(args?.action==='chat'||args?.settingsId!==undefined))
+      !(name==='achoo_preferences'&&args?.action==='chat')
     if(!(callback?app&&acceptsTicket(args):accepts(name,args))||
       Object.keys(p).some(k=>!['name','arguments','_meta'].includes(k)))return write(invalid(id))
     if(active.size>=32)return write(error(id,-32000,'Too many pending requests'))
     tools.watch()
     const ctrl=new AbortController()
-    ctrl.interactive=callback||cardEntry(name)||['achoo_media_cancel','achoo_media_delivery'].includes(name)||['achoo_connect','achoo_preferences','achoo_asset','achoo_order','achoo_review','achoo_cancel'].includes(name)
+    ctrl.interactive=callback||cardEntry(name)||['achoo_media_cancel','achoo_media_delivery'].includes(name)||['achoo_connect','achoo_preferences','achoo_asset','achoo_order','achoo_batch','achoo_image','achoo_clone','achoo_media_asset','achoo_cancel'].includes(name)
     active.set(id,ctrl)
     ctrl.done=tools.call(name,args,ctrl.signal,app,interactive).then(result=>{
       if(ctrl.signal.aborted)return
@@ -159,7 +157,7 @@ export async function main(argv,options={}){
   const [flag,profile]=rest
   if(!['list','call','serve','follow'].includes(mode)||rest.length!==2||flag!=='--profile'||
     typeof profile!=='string'||!/^[A-Za-z0-9_-]{1,48}$/.test(profile))return write(badInput)
-  if(mode==='list')return write({tools:catalog})
+  if(mode==='list')return write({tools:[...catalog,...fullMedia]})
   const tools=createService(profile,options)
   try{
     if(mode==='serve')return await serve(input,write,tools)

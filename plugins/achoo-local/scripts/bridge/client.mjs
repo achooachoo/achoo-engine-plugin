@@ -129,6 +129,7 @@ export function bindClient(url,auth,controller,interactive=false){
       const session=await auth.acquire(interactive&&['initialize','server/discover','tools/list'].includes(method))
       active.throwIfAborted()
       headers.authorization='Bearer '+session.access
+      if(!interactive&&method==='tools/call')headers['x-achoo-generation']='1'
       // 包括 HTTP 401 在内，任何 RPC 都不会在这里二次发送。
       const res=await request(url,{method:'POST',headers,body},active)
       if(res.status===401)await auth.expire(session)

@@ -99,14 +99,14 @@ async function check(root,trust,endpoint,latest){
   }catch{return 'rejected'}
 }
 
-async function select({version='2.1.0',root,trust:config}={},load){
+async function select({version='2.2.0',root,trust:config}={},load){
   const bundled={entry:new URL('./runtime.mjs',import.meta.url),version,source:'bundled',status:'disabled'}
   let selected=bundled
   try{
     const trust=pin(config)
     const floor=patch(version)
     trust.line=version.slice(0,4)
-    if(trust.line==='2.1.')trust.prefix+='2.1-'
+    if(trust.line!=='2.0.')trust.prefix+=trust.line.slice(0,-1)+'-'
     directory(root,true)
     // 先固定已安装版本，稍后新下载的完整目录留给下次启动。
     const versions=fs.readdirSync(root).filter(x=>x.startsWith(trust.prefix))

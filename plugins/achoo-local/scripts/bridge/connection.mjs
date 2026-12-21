@@ -196,7 +196,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       session??=await auth.acquire(false)
       check(!active.aborted,'CLOSED')
       const media=action==='delivery'
-      const headers={'content-type':'application/json',accept:media?'video/mp4':'application/json',
+      const headers={'content-type':'application/json','x-achoo-generation':'1',accept:media?'video/mp4':'application/json',
         authorization:'Bearer '+session.access}
       const res=await request(origin+'/agents/local/'+action,{method:'POST',headers,body:JSON.stringify(body)},
         active,media||action==='upload'?300000:20000)
@@ -231,7 +231,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
   }
   async function state(options){
     const session=options?.session??await auth.acquire(false)
-    const {connectionId,scopes,expiresAt,preferencesUrl,chat}=await post('state',{},{...options,session})
+    const {connectionId,scopes,expiresAt,preferencesUrl,chat,generation}=await post('state',{},{...options,session})
     check(Array.isArray(scopes)&&scopes.length===permissions.length&&permissions.every(x=>scopes.includes(x)),'PERMISSION')
     check(typeof connectionId==='string'&&/^[0-9a-f]{64}$/.test(connectionId)&&typeof expiresAt==='string'&&
       Number.isFinite(Date.parse(expiresAt))&&new Date(expiresAt).toISOString()===expiresAt,'NETWORK')
@@ -239,17 +239,25 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
     check(preferencesUrl===undefined||preferencesUrl===origin+'/portal/#local='+connectionId,'NETWORK')
     if(chat!==undefined)check(object(chat)&&Object.keys(chat).length===3&&chat.available===true&&
       typeof chat.enabled==='boolean'&&(uuid(chat.revision)||!chat.enabled&&chat.revision===null),'NETWORK')
+    if(generation!==undefined){
+      const {signed,version,tier,limit,spent,remaining,revision,used,reserved,pending}=generation
+      const amount=n=>Number.isSafeInteger(n)&&n>=0
+      check(object(generation)&&Object.keys(generation).length===10&&[used,reserved,pending].every(amount)&&
+        used+reserved+pending===spent&&typeof signed==='boolean'&&
+        version==='V1.0'&&['balanced','fast','quality'].includes(tier)&&uuid(revision)&&amount(spent)&&
+        (limit===null?remaining===null:amount(limit)&&remaining===Math.max(0,limit-spent)),'NETWORK')
+    }
     auth.identify(session,connectionId)
-    return {connectionId,expiresAt,scopes,...(preferencesUrl?{preferencesUrl}:{}),...(chat?{chat}:{})}
+    return {connectionId,expiresAt,scopes,...(preferencesUrl?{preferencesUrl}:{}),...(chat?{chat}:{}),...(generation&&{generation})}
   }
 
-  async function upload({id,name,mime,base64}={}){
+  async function upload({id,name,mime,base64,crop}={}){
     check(uploadId(id)&&typeof name==='string'&&name.length<=180&&!/[<>:"/\\|?*\x00-\x1f]/.test(name)&&
       typeof mime==='string'&&Object.hasOwn(formats,mime)&&formats[mime].test(name))
     const max=mime==='audio/wav'?44+48000*4*15:8*1024*1024
     check(typeof base64==='string'&&base64.length>0&&base64.length<=4*Math.ceil(max/3)&&
       base64.length%4===0&&Buffer.byteLength(base64,'base64')<=max&&Buffer.from(base64,'base64').toString('base64')===base64)
-    const {assetId,role}=await post('upload',{id,name,mime,base64})
+    const {assetId,role}=await post('upload',{id,name,mime,base64,...(crop&&{crop:JSON.stringify(crop)})})
     check(uuid(assetId)&&(mime==='audio/wav'?role==='audio':['reference','first','last'].includes(role)),'NETWORK')
     return {assetId,role}
   }

@@ -12,7 +12,13 @@ function guarded(p){
   for(;p!==path.dirname(p);p=path.dirname(p))check(fs.lstatSync(p).isDirectory())
 }
 
-// 凭据由连接层维护。这里只保留绑定到原授权的请求号与工单号。
+// 只保存请求摘要、取景参数和跟单编号，不保存文稿、素材或凭据。字段顺序不改变请求身份。
+function fingerprint(value){
+  return createHash('sha256').update(JSON.stringify(value,(_,v)=>
+    v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v
+  )).digest('hex')
+}
+
 export async function openJournal({home=os.homedir(),origin,profile},create){
   const dir=path.join(home,'.achoo-local-orders')
   const key=createHash('sha256').update(JSON.stringify([origin,profile])).digest('hex')
@@ -36,6 +42,10 @@ export async function openJournal({home=os.homedir(),origin,profile},create){
     try{
       db.exec('PRAGMA trusted_schema=OFF; CREATE TABLE IF NOT EXISTS pending('+
         'connectionId TEXT NOT NULL,requestId TEXT NOT NULL,orderId TEXT,PRIMARY KEY(connectionId,requestId)) STRICT')
+      db.exec('CREATE TABLE IF NOT EXISTS attempts(connectionId TEXT NOT NULL,requestId TEXT NOT NULL,'+
+        'digest TEXT NOT NULL,PRIMARY KEY(connectionId,requestId)) STRICT')
+      db.exec('CREATE TABLE IF NOT EXISTS frames(connectionId TEXT NOT NULL,requestId TEXT NOT NULL,'+
+        'digest TEXT NOT NULL,plan TEXT NOT NULL,PRIMARY KEY(connectionId,requestId)) STRICT')
       const run=(sql,...args)=>db.prepare(sql).run(...args).changes
       return {
         close(){db.close()},
@@ -47,8 +57,53 @@ export async function openJournal({home=os.homedir(),origin,profile},create){
           }
           return rows.map(({requestId,orderId})=>({requestId,...(orderId&&{orderId})}))
         },
-        claim(id,requestId){
-          return run('INSERT OR IGNORE INTO pending VALUES(?,?,NULL)',id,requestId)===1
+        recordFrame(id,key,input,crop){
+          run('INSERT INTO frames VALUES(?,?,?,?) ON CONFLICT(connectionId,requestId) DO UPDATE SET '+
+            'plan=excluded.plan,digest=excluded.digest',id,key,fingerprint(input),JSON.stringify(crop))
+        },
+        frame(id,key,input){
+          const row=db.prepare('SELECT digest,plan FROM frames WHERE connectionId=? AND requestId=?').get(id,key)
+          if(!row)return
+          if(row.digest!==fingerprint(input))throw Error('IDEMPOTENCY_CONFLICT')
+          const {role,sha256,width,height,orientation,rotation,mirrored,aspect,rect}=JSON.parse(row.plan)
+          check(role===input.role&&typeof sha256==='string'&&/^[a-f0-9]{64}$/.test(sha256)&&
+            ['9:16','16:9','4:3','1:1','3:4'].includes(aspect)&&typeof mirrored==='boolean'&&
+            [orientation,rotation,width,height,rect?.x,rect?.y,rect?.width,rect?.height].every(Number.isSafeInteger))
+          return {role,sha256,width,height,orientation,rotation,mirrored,aspect,
+            rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}}
+        },
+        known(id,key,payload){
+          const row=db.prepare('SELECT digest FROM attempts WHERE connectionId=? AND requestId=?').get(id,key)
+          if(row&&row.digest!==fingerprint(payload))throw Error('IDEMPOTENCY_CONFLICT')
+          return !!row
+        },
+        claim(id,key,payload,requests=[]){
+          db.exec('BEGIN IMMEDIATE')
+          try{
+            const hash=fingerprint(payload)
+            const keys=new Set([key,...requests])
+            for(const k of keys){
+              if(run('INSERT OR IGNORE INTO attempts VALUES(?,?,?)',id,k,hash)===0){
+                if(k!==key)throw Error('IDEMPOTENCY_CONFLICT')
+                this.known(id,k,payload)
+                db.exec('ROLLBACK')
+                return false
+              }
+            }
+            const ok=requests.every(k=>run('INSERT OR IGNORE INTO pending VALUES(?,?,NULL)',id,k)===1)
+            db.exec(ok?'COMMIT':'ROLLBACK')
+            return ok
+          }catch(e){db.exec('ROLLBACK');throw e}
+        },
+        rejected(id,keys){
+          db.exec('BEGIN IMMEDIATE')
+          try{
+            for(const key of keys){
+              run('DELETE FROM attempts WHERE connectionId=? AND requestId=?',id,key)
+              run('DELETE FROM pending WHERE connectionId=? AND requestId=? AND orderId IS NULL',id,key)
+            }
+            db.exec('COMMIT')
+          }catch(e){db.exec('ROLLBACK');throw e}
         },
         bind(id,requestId,orderId){
           run('UPDATE pending SET orderId=? WHERE connectionId=? AND requestId=? AND orderId IS NULL',orderId,id,requestId)

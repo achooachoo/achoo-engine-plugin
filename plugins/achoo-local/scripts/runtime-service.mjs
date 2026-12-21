@@ -2,13 +2,19 @@ import fs from 'node:fs'
 import {createMediaFlow} from './runtime-media.mjs'
 import {openJournal} from './runtime-orders.mjs'
 import {createHash} from 'node:crypto'
-import {cardGuide,catalog,digest,isObject,mediaNames,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
-import {chatCard} from './runtime-ui.mjs'
-import {createCards,orderCard} from './runtime-cards.mjs'
-import {preferences,preferredTier,snapshot} from './runtime-preferences.mjs'
+import {accepts,catalog,digest,isObject,mediaNames,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
+import {createCards} from './runtime-cards.mjs'
+import {preferences,generation} from './runtime-preferences.mjs'
 
 const scopes=['achoo.read','achoo.create','achoo.delivery','achoo.local']
 const hints={
+  AGREEMENT_REQUIRED:'请本人回成员后台阅读并签署《Achoo Engine 用户服务及素材授权协议》。签署后请明确继续，不会自动重投。',
+  UPDATE_REQUIRED:'当前版本不支持连续生成。请更新完整插件并重载，核对服务版本。旧单仅可查询。',
+  QUOTA_EXCEEDED:'当前可用额度不足，整组未受理。请核对剩余额度，调整后明确继续。',
+  DAILY_LIMIT:'连接日限额不足，整组未受理。保留输入，不拆批、不降档或自动重发。',
+  DAILY_LIMIT_EXCEEDED:'连接日限额不足。请本人核对今日用量，不拆批、不自动重发。',
+  FRAME_REQUIRED:'首尾帧取景与目标画幅不符。请核对图片及输出比例，本组未开始制作。',
+  FRAME_PAUSED:'本条取景暂停。保留原图与原请求，其他就绪条目可继续。',
   AUTH_REQUIRED:'授权失效或尚未连接。请本人明确要求后使用 achoo_connect。',
   PROFILE:'连接配置暂时不可用，请核对系统用户或稍后重试。',
   ACCESS_DENIED:'未完成连接授权，已停止。',PERMISSION:'请本人核对本机授权范围，不能改用其他连接。',
@@ -20,7 +26,7 @@ const hints={
   MEDIA_COUNT:'选择的文件数量与用途数量不同。',MEDIA_PATH:'请核对专用目录、文件名和本机文件权限。',
   MEDIA_UNAVAILABLE:'当前连接、用途或素材组合不可用。请核对权限、许可、当前能力与指定方式，不改换素材、模式或服务。已提交只查原单。',
   MEDIA_PURPOSE:'生图和视频克隆仅限非商用研究评估，禁止带货或客户交付。Qwen-Image-2.1 出图不得用于克隆。未提交，请先核实用途，不改写绕过。',
-  MEDIA_QUOTE:'无法核对原单的规格、用途或点数。请只查原单，不重复提交或确认。',
+  MEDIA_QUOTE:'无法核对原单的规格、用途或点数。请只查原单，不重复提交。',
   MEDIA_UPLOAD_UNKNOWN:'传输回执不明。请用原申请号核对登记结果，不要重新提交或自动重传。',
   MEDIA_FORMAT:'请核对素材格式、尺寸、声道和时长。',MEDIA_TOO_LARGE:'素材过大，请按当前规格选材。',
   UPLOAD_EXPIRED:'未上传的选材请求已过期。请核对已登记项目，不要重复上传。',
@@ -28,10 +34,8 @@ const hints={
   SELECTION_CHANGED:'制作条件已变化，请核对最新能力并重新确定方案。',
   TRACKING:'无法核实本机跟单记录，暂停交稿。请核对专用目录和权限。',
   ORDER_UNKNOWN:'提交结果不明。只用原请求号查单，不重发、不新建其他单。',
-  REVIEW_UNKNOWN:'核价结果不明。只查原单，不重复转达、换档或交稿。',
-  SETTINGS_UNKNOWN:'设置结果不明。只用空参数查当前设置，不能假定已启用或关闭，不要重发。',
   SETTINGS_UNAVAILABLE:'暂时无法核对当前设置。请稍后只查询设置，或由本人明确选择去官网查看。',
-  APPROVAL_MISMATCH:'报价或确认状态已变化。重新核对原单，不沿用上次答复。',
+  APPROVAL_MISMATCH:'设置、授权或原单已变化。请重新核对，不沿用旧操作。',
   TIER_UNAVAILABLE:'该档位当前不可用，请本人重新选择。',INSUFFICIENT_BALANCE:'余额不足。请本人核对余额和档位。',
   QUOTE_EXPIRED:'报价已过期，请本人核对原单。',UNAVAILABLE_NO_ORDER:'本次未建单，请核对输入。',
   NATIVE_UNAVAILABLE:'本机交互暂不可用，请核对客户端环境。',
@@ -77,7 +81,7 @@ function guideOf({text,version,digest:hash}={}){
     hash===createHash('sha256').update(text).digest('hex'))return {version,digest:hash,text}
 }
 async function capabilities(c){
-  const {version,actions,video:v}=await invoke(c,'achoo_capabilities')
+  const {version,actions,video:v,continuous}=await invoke(c,'achoo_capabilities')
   check(digest(version)&&Array.isArray(actions)&&isObject(v?.prices)&&Array.isArray(v.combinations))
   const tiers=Object.entries(v.prices)
   check(tiers.every(([key,price])=>/^[\w.-]+$/.test(key)&&!['constructor','__proto__','prototype'].includes(key)&&
@@ -87,10 +91,12 @@ async function capabilities(c){
     'maxReferences','minAudio','maxAudio','minSeconds','maxSeconds','maxTotalSeconds','maxAssets']))}
   const guide=guideOf(v.guide)
   if(guide)video.guide=guide
-  return {version,actions:actions.filter(name=>catalog.some(t=>t.name===name)),video,...(!guide&&{outline})}
+  return {version,continuous:continuous===true,actions:actions.filter(name=>catalog.some(t=>t.name===name)&&
+    (continuous===true||!['achoo_asset','achoo_order','achoo_batch'].includes(name))),video,...(!guide&&{outline})}
 }
 // 仅使用本次核过的能力生成说明。未连接时只展示写稿示例。
 function introduction(current){
+  if(current&&!current.continuous)return hints.UPDATE_REQUIRED
   const f=current?.media?.features
   const inputs={text:'纯文字',first_or_last:'首尾帧',reference:'参考图',reference_audio:'参考图配音频'}
   const video=Object.keys(inputs).filter(kind=>!current||current.actions.includes('achoo_order')&&
@@ -109,21 +115,23 @@ function introduction(current){
   if(image)lines.push('评估图不得转作换人关键帧。')
   if(clone)lines.push('换人须有原片、肖像和原声权利，先核许可与适用地区。整片不外发。')
   lines.unshift(current?'当前连接的能力与写稿示例':'尚未连接。可先了解功能、写稿，连接后再核实可用能力。')
-  lines.push('每次使用素材须本人授权，外发须逐单另行同意。介绍和写稿不制作、不扣点。',
+  lines.push('制作前由本人在后台签署服务及素材授权协议。自有工厂处理，不外发。介绍和写稿不制作、不扣点。',
     (current?'':'连接后')+'可说“打开个人设置”，也可查用量、跟进原单和取件。成员站「插件与连接 → 使用说明」可随时重看。')
   return lines.join('\n')
-}
-async function selection(c,chat,signal){
-  const settings=chat.enabled&&typeof c.preferences==='function'?snapshot(await c.preferences({signal})):null
-  const mode=settings?.preference.mode,priority=preferredTier(mode)
-  if(priority)return {policy:'today',priority,nextStep:'本人指定优先，否则由 Agent 决定制作细节和选档，免逐单确认。'}
-  if(mode==='auto_first')return {policy:'auto',nextStep:'未指定时推荐并代选，有把握时传 recommendation。拿不准先问，返工或超限等本人确认。'}
-  return {policy:'manual',nextStep:'未指定时先推荐并等本人选档。旧设置的扣点规则保持不变。'}
 }
 async function balance(c){
   const b=pick(await invoke(c,'achoo_balance'),['limit','reserved','used','available','currency','realPayment'])
   check(Number.isSafeInteger(b.available)&&b.available>=0&&b.realPayment===false)
   return b
+}
+async function budget(c,g,units,requestId){
+  const funds=await balance(c)
+  const available=Math.min(g.remaining??Infinity,funds.available)
+  if(units>available){
+    const code=g.remaining!==null&&g.remaining<=funds.available?'DAILY_LIMIT':'INSUFFICIENT_BALANCE'
+    return {...failure(Error(code)),requestId,totalUnits:units,available,shortfall:units-available,
+      nextStep:'就绪组需要 '+units+' 点，可用 '+available+' 点，还差 '+(units-available)+' 点。整组未提交，请保留输入，调整后明确继续。'}
+  }
 }
 async function usage(c,p){
   const {items,next}=await invoke(c,'achoo_usage',p)
@@ -132,20 +140,29 @@ async function usage(c,p){
   return {items:items.map(i=>pick(i,['orderId','status','units','at'])),next}
 }
 
-async function assets(c,p,media,origin,signal){
+async function assets(c,p,media,origin,signal,prepareFrame,loadJournal,connectionId){
   const {requestId,items=[{role:p.role,...(p.file!==undefined&&{file:p.file})}]}=p
   const prefix=origin+'/portal/#asset='
   const batch=items.map((item,i)=>({
-    item,receipt:{role:item.role,requestId:items.length===1?requestId:
+    item,frame:{role:item.role,file:item.file,targetAspect:item.targetAspect??p.targetAspect,
+      mode:item.mode??p.mode??(item.nonInteractive||p.nonInteractive?'pause':'interactive')},
+    receipt:{role:item.role,requestId:items.length===1?requestId:
       'item.'+createHash('sha256').update(requestId+':'+i).digest('hex')}
   }))
-  async function query({receipt}){
+  function paused(reason){
+    return {status:'paused',reason,requestId,items:batch.map(row=>row.receipt),nextStep:hints.FRAME_PAUSED}
+  }
+  async function query({receipt,frame}){
     const {role,requestId}=receipt
     const r=await invoke(c,'achoo_asset',{role,requestId})
     check(r.role===role&&r.requestId===requestId)
     if(r.assetId!==undefined){
       check(uuid(r.assetId))
       receipt.assetId=r.assetId
+      if(['first','last'].includes(role)){
+        const crop=(await loadJournal())?.frame(connectionId,requestId,frame)
+        if(crop)Object.assign(receipt,{crop,aspect:crop.aspect})
+      }
       return
     }
     check(typeof r.uploadUrl==='string'&&r.uploadUrl.startsWith(prefix)&&/^[a-zA-Z0-9_-]{43}$/.test(r.uploadUrl.slice(prefix.length)))
@@ -161,13 +178,50 @@ async function assets(c,p,media,origin,signal){
     }
     if(missing.length){
       check(!signal?.aborted,'CLOSED')
-      const ready=await (await media()).prepare(missing.map(row=>row.item))
+      if(missing.some(({item})=>!item.file&&(item.nonInteractive||p.nonInteractive)))return paused('MEDIA_REQUIRED')
+      const ready=await (await media()).prepare(missing.map(({item:{role,file}})=>({role,...(file&&{file})})))
       check(ready.length===missing.length&&ready.every((x,i)=>x.role===missing[i].item.role),'MEDIA_COUNT')
+      // 首尾合用一个取景窗口。整条取景就绪才上传，始终按原槽位替换，参考图和音频不进裁剪器。
+      const slots=[]
+      for(const [i,{item,frame}] of missing.entries()){
+        if(!['first','last'].includes(item.role))continue
+        const {base64,mime,role}=ready[i]
+        slots.push({i,frame:{role,mime,bytes:Buffer.from(base64,'base64')},
+          targetAspect:frame.targetAspect,mode:frame.mode})
+      }
+      if(slots.length){
+        check(!signal?.aborted,'CLOSED')
+        const {mode}=slots[0]
+        const existing=batch.find(x=>x.receipt.aspect)?.receipt.aspect
+        const targetAspect=slots[0].targetAspect??existing
+        if(existing&&existing!==targetAspect||slots.some(s=>(s.targetAspect??existing)!==targetAspect||s.mode!==mode))return paused('FRAME_ASPECT')
+        let result
+        if(slots.length===1){
+          const prepare=prepareFrame??(await import('./framing.mjs')).prepareFrame
+          const frame=await prepare({...slots[0].frame,targetAspect,mode,signal})
+          result={...frame,frames:[frame]}
+        }else{
+          const {prepareFrames}=await import('./framing.mjs')
+          result=await prepareFrames({frames:slots.map(s=>s.frame),targetAspect,mode,signal})
+        }
+        if(result.status!=='ready')return paused(result.reason)
+        if(existing&&existing!==result.aspect)return paused('FRAME_ASPECT')
+        check(result.frames.length===slots.length,'FRAME_PAUSED')
+        for(const [j,{i,frame}] of slots.entries()){
+          const {mime,bytes,crop,aspect}=result.frames[j]
+          check(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=8388608&&
+            ['image/png','image/jpeg','image/webp'].includes(mime)&&aspect===result.aspect,'FRAME_PAUSED')
+          const name='image.'+(mime==='image/jpeg'?'jpg':mime.slice(6))
+          ready[i]={role:frame.role,name,mime,base64:bytes.toString('base64')}
+          Object.assign(missing[i].receipt,{aspect,crop})
+        }
+      }
       for(const [i,row] of missing.entries()){
         check(!signal?.aborted,'CLOSED')
         const {name,mime,base64}=ready[i]
+        if(row.receipt.crop)(await loadJournal(true)).recordFrame(connectionId,row.receipt.requestId,row.frame,row.receipt.crop)
         try{
-          const uploaded=await c.upload({id:row.id,name,mime,base64})
+          const uploaded=await c.upload({id:row.id,name,mime,base64,...(row.receipt.crop&&{crop:row.receipt.crop})})
           check(uploaded.role===row.item.role&&uuid(uploaded.assetId))
           row.receipt.assetId=uploaded.assetId
         }catch(e){
@@ -186,7 +240,7 @@ async function assets(c,p,media,origin,signal){
 }
 
 
-function orderView(r,expected,origin){
+function orderView(r,expected){
   check(uuid(r?.orderId)&&(!expected||expected===r.orderId)&&typeof r.status==='string')
   const out=pick(r,['orderId','status','tier','summary','displayAspect','question','dispatching','position'])
   if(r.spec)out.spec=pick(r.spec,['width','height','fps','frames'])
@@ -196,11 +250,8 @@ function orderView(r,expected,origin){
   }
   if(r.issue)out.issue=pick(r.issue,['code','field','options'])
   if(r.eta)out.eta=pick(r.eta,['min','max'])
-  if(out.status==='needs_confirmation'){
-    check(r.approvalUrl===origin+'/portal/#review='+out.orderId)
-    check(Date.parse(out.quote?.expiresAt)>Date.now(),'QUOTE_EXPIRED')
-    out.nextStep='原单待确认。本人要求重看时才用 achoo_review，不重交或沿用先前答复。'
-  }else if(out.status==='clarify')out.nextStep='请本人补充缺失条件，另行定稿，不能自行重交。'
+  if(out.status==='needs_confirmation')out.nextStep='旧版待确认记录仅供查询，原按钮已失效。请勿重交。'
+  else if(out.status==='clarify')out.nextStep='请本人补充缺失条件，另行定稿，不能自行重交。'
   else if(['cancelled','failed','rejected'].includes(out.status))out.nextStep='本单已终止。请查本连接用量核对点数。'
   else if(out.status!=='completed')out.nextStep='稍后查原单，只报告实际阶段、位置与估时。'
   return out
@@ -214,7 +265,7 @@ function fileStamp(file){
       return [s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join('.')
   }catch{}
 }
-function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
+function orders(c,origin,connectionId,journal,signal,media,saved,version,state){
   function active(){check(!signal?.aborted,'CLOSED')}
 
   async function download(orderId,force=false){
@@ -254,11 +305,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
     }
   }
   function observe(raw,expected,requestId){
-    const view=orderView(raw,expected,origin)
-    if(view.status==='needs_confirmation'&&!chat.enabled){
-      view.nextStep='原单待本人核价。当前连接暂不支持聊天转达。'+
-        '本人明确要求原核价窗口时才用 achoo_review，只传原单号。不要重交。'
-    }
+    const view=orderView(raw,expected)
     if(requestId){
       view.requestId=requestId
       journal?.bind(connectionId,requestId,view.orderId)
@@ -270,128 +317,78 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
     active()
     return observe(await invoke(c,'achoo_status',key),key.orderId,key.requestId)
   }
-  async function nativeReview(view){
-    const {orderId,requestId}=view
-    active()
-    try{
-      const answer=await c.confirm(orderId,{signal})
-      check(answer?.orderId===orderId&&typeof answer.confirmed==='boolean'&&typeof answer.status==='string')
-      if(!answer.confirmed&&answer.status==='needs_confirmation')
-        return {...view,confirmation:'cancelled',nextStep:'本人未确认。保留原单，不再弹窗或重交。'}
-      // 返回动作回执的真实状态，不把“已点击”当作已经开工。
-      return observe({...view,status:answer.status},orderId,requestId)
-    }catch(e){
-      if(e.code==='NATIVE_UNAVAILABLE')return {...view,confirmation:'unavailable',
-        approvalUrl:origin+'/portal/#review='+orderId,nextStep:'本机确认界面不可用，请本人在原单的 Engine 页面核对。'}
-      if(stopped(e.code))throw e
-      const fresh=await status({orderId})
-      return {...fresh,...(requestId&&{requestId}),confirmation:'unknown'}
-    }
-  }
-  async function show(view,previous){
-    if(view.status!=='needs_confirmation'||!chat.enabled)return view
-    const {orderId,requestId}=view
-    active()
-    try{
-      const result=await c.chatReview(orderId,{signal})
-      active()
-      check(result.orderId===orderId&&typeof result.status==='string')
-      if(result.status!=='needs_confirmation')return observe({...view,status:result.status},orderId,requestId)
-      const {quoteId,card}=result
-      check(digest(quoteId)&&card?.orderId===orderId&&card.appId==='agent'&&card.status===view.status&&card.canApprove===true)
-      check(card.tier===view.tier&&card.quote?.currency==='LOCAL_POINT'&&card.quote.realPayment===false&&
-        ['units','currency','realPayment','expiresAt'].every(k=>card.quote[k]===view.quote[k])&&
-        ['width','height','fps','frames'].every(k=>card.spec[k]===view.spec[k])&&
-        (!previous||previous.quoteId!==quoteId&&previous.tier===card.tier),'APPROVAL_MISMATCH')
-      check(Date.parse(card.quote.expiresAt)>Date.now(),'QUOTE_EXPIRED')
-      return {...view,quoteId,chatCard:chatCard(card),nextStep:cardGuide}
-    }catch(e){
-      return {...view,...failure(e),nextStep:'本次未能核对报价。只查原单，不沿用旧回复、不重交或自动弹窗。'}
-    }
-  }
-  async function review(p,preview){
-    const {orderId,action}=p
-    const view=await status({orderId})
-    if(view.status!=='needs_confirmation')return view
-    if(!action)return chat.enabled?show(view):preview?view:nativeReview(view)
-    if(!chat.enabled)return {...view,...failure(Error('PERMISSION'))}
-    active()
-    // 连接桥重新绑定当前授权与报价，只转达一次。回执不明时严禁换号重试。
-    let answer,problem
-    try{
-      answer=await c.chatAct(p,{signal})
-      check(answer?.orderId===orderId&&typeof answer.status==='string')
-    }catch(e){
-      if(stopped(e.code))throw e
-      problem=failure(e)
-      if(problem.error.code==='VERSION_CHANGED')problem.error.message=hints.APPROVAL_MISMATCH
-    }
-    active()
-    let fresh
-    try{fresh=await status({orderId})}catch(e){
-      if(stopped(e.code))throw e
-      throw Error('REVIEW_UNKNOWN')
-    }
-    if(fresh.status!=='needs_confirmation')return fresh
-    if(!problem&&action==='choose'&&answer.status===fresh.status)return show(fresh,p)
-    return {...fresh,...(problem??failure(Error('REVIEW_UNKNOWN'))),confirmation:'unknown',
-      nextStep:'只查原单，不重发。仍需确认时重新展示当前报价并另等明确答复，不能沿用旧回复。'}
-  }
-  async function submit(p){
-    const {requestId}=p
+  async function submit(p,batch=false){
+    const rows=batch?p.items:[p]
+    const ids=rows.map(row=>row.requestId)
+    const pending=new Set(journal.pending(connectionId).map(row=>row.requestId))
     async function recover(){
-      const original=await status({requestId})
-      return {...original,recovered:true,nextStep:'沿用原单。此次只查原请求，没有提交新内容。'+(original.nextStep??'')}
+      const originals=[]
+      for(const requestId of ids){
+        try{originals.push(await status({requestId}))}
+        catch(e){
+          if(stopped(e.code))throw e
+          originals.push({requestId,...failure(Error('ORDER_UNKNOWN'))})
+        }
+      }
+      const result=batch?{requestId:p.requestId,orders:originals}:originals[0]
+      return {...result,recovered:true,nextStep:'仅查询原请求。未提交新内容，结果不明时保留原号核对。'}
     }
-    if(journal.pending(connectionId).some(row=>row.requestId===requestId))return recover()
+    if(journal.known(connectionId,p.requestId,p))return recover()
+    if(ids.some(id=>pending.has(id))){
+      check(!batch,'IDEMPOTENCY_CONFLICT')
+      return recover()
+    }
+    const g=generation(state,true)
     const cap=await capabilities(c)
-    const quoted=p.capabilityVersion??version
-    check(!quoted||cap.version===quoted,'VERSION_CHANGED')
-    active()
-    // 代选只在本机完成。服务端仍收到明确档位，按原规则复查报价、返工、可用点数和授权。
-    const {recommendation,inputKind,...order}=p
-    let funds
+    check(cap.continuous,'UPDATE_REQUIRED')
+    if(batch)check(cap.actions.includes('achoo_batch'),'UPDATE_REQUIRED')
     const {prices,combinations}=cap.video
-    const input=p.images?.length?inputKind:'text'
-    const supported=tier=>Object.hasOwn(prices,tier)&&combinations.some(x=>
-      (input?x.input===input:x.input!=='text')&&Array.isArray(x.tiers)&&x.tiers.includes(tier))
-    if(!order.tier&&p.parentOrderId){
-      const parent=await status({orderId:p.parentOrderId})
-      check(parent.status==='completed'&&parent.tier,'APPROVAL_MISMATCH')
-      order.tier=parent.tier
+    let units=0
+    const items=[]
+    for(const row of rows){
+      active()
+      const quoted=row.capabilityVersion??version
+      check(!quoted||cap.version===quoted,'VERSION_CHANGED')
+      const {inputKind,intent,...order}=row
+      const input=order.images?.length?inputKind:'text'
+      let tier=order.tier??(batch?p.tier:undefined)??g.tier
+      if(order.parentOrderId){
+        const parent=await status({orderId:order.parentOrderId})
+        check(parent.status==='completed'&&parent.tier&&(!order.tier||order.tier===parent.tier),'APPROVAL_MISMATCH')
+        tier=order.tier=parent.tier
+      }
+      check(Object.hasOwn(prices,tier)&&combinations.some(x=>(input?x.input===input:x.input!=='text')&&
+        Array.isArray(x.tiers)&&x.tiers.includes(tier)),'TIER_UNAVAILABLE')
+      units+=prices[tier]
+      check(Number.isSafeInteger(units),'INVALID_INPUT')
+      items.push({...order,capabilityVersion:cap.version})
     }
-    if(!order.tier){
-      const {policy,priority}=await selection(c,chat,signal)
-      if(!input)return {status:'clarify',nextStep:'请按已登记素材的实际用途补齐 inputKind，尚未交稿。'}
-      if(priority){
-        const options=[priority,'balanced','fast','quality'].filter(supported)
-        check(options.length,'TIER_UNAVAILABLE')
-        funds=await balance(c)
-        order.tier=options.find(key=>prices[key]<=funds.available)
-        check(order.tier,'INSUFFICIENT_BALANCE')
-      }else if(policy==='auto'&&recommendation&&supported(recommendation))order.tier=recommendation
-      else return {status:'clarify',...(recommendation&&supported(recommendation)&&{recommendation}),
-        nextStep:'请推荐合适的档位，并等本人选择。尚未提交制作。'}
-    }
-    check(supported(order.tier),'TIER_UNAVAILABLE')
-    check((funds??await balance(c)).available>=prices[order.tier],'INSUFFICIENT_BALANCE')
     active()
-    // 各进程原子占用请求号。中途退出只允许查原单，不会自动再交或再请本人批准。
-    if(!journal.claim(connectionId,requestId))return recover()
+    const short=await budget(c,g,units,p.requestId)
+    if(short)return short
+    active()
+    // 一个事务认领整组请求。途中退出或回执不明时，只用原请求号查询每条进展。
+    if(!journal.claim(connectionId,p.requestId,p,ids))return recover()
     let raw
     try{
-      raw=await invoke(c,'achoo_order',{...order,capabilityVersion:cap.version})
+      raw=batch?await invoke(c,'achoo_batch',{...p,items}):await invoke(c,'achoo_order',items[0])
     }catch(e){
-      if(['VERSION_CHANGED','INVALID_INPUT','UNAVAILABLE_NO_ORDER','NOT_FOUND','SELECTION_CHANGED','TIER_UNAVAILABLE'].includes(e.code)){
-        journal.forget(connectionId,null,requestId)
+      if(['VERSION_CHANGED','INVALID_INPUT','UNAVAILABLE_NO_ORDER','NOT_FOUND','FRAME_REQUIRED','SELECTION_CHANGED','TIER_UNAVAILABLE',
+        'AGREEMENT_REQUIRED','QUOTA_EXCEEDED','DAILY_LIMIT','DAILY_LIMIT_EXCEEDED','INSUFFICIENT_BALANCE','UPDATE_REQUIRED'].includes(e.code)){
+        journal.rejected(connectionId,[p.requestId,...ids])
         throw e
       }
-      if(['AUTH_REQUIRED','PERMISSION','FORBIDDEN','IDEMPOTENCY_CONFLICT'].includes(e.code))throw e
-      try{return await status({requestId})}catch{throw Error('ORDER_UNKNOWN')}
+      if(stopped(e.code)||e.code==='IDEMPOTENCY_CONFLICT')throw e
+      return recover()
     }
-    return show(observe(raw,null,requestId))
+    if(!batch)return observe(raw,null,p.requestId)
+    check(Array.isArray(raw.orders)&&raw.orders.length===items.length&&
+      new Set(raw.orders.map(r=>r?.orderId)).size===items.length&&Number.isSafeInteger(raw.totalUnits)&&raw.totalUnits>=0&&
+      raw.orders.every((r,i)=>r&&(!r.requestId||r.requestId===ids[i])),'ORDER_UNKNOWN')
+    const results=raw.orders.map((row,i)=>observe(row,null,ids[i]))
+    return {requestId:p.requestId,totalUnits:raw.totalUnits,orders:results}
   }
-  return async(name,p,preview=false)=>{
+  return async(name,p)=>{
     try{
       if(name==='achoo_delivery'){
         const result=await status(p)
@@ -400,7 +397,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
       }
       if(name==='achoo_order')return await finished(await submit(p))
       if(name==='achoo_status')return await finished(await status(p))
-      if(name==='achoo_review')return await finished(await review(p,preview))
+      if(name==='achoo_batch')return await submit(p,true)
       if(name==='achoo_cancel'){
         active()
         try{await invoke(c,name,p)}catch(e){
@@ -417,7 +414,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,chat){
 
 export function createService(profile,options){
   const origin=options.url?new URL(options.url).origin:'https://engine.achooachoo.ai'
-  const saved=new Map(), auto=new AbortController(), cards=createCards(),flow=createMediaFlow()
+  const saved=new Map(), auto=new AbortController(), cards=createCards(),flow=createMediaFlow(budget)
   let connection,files,journal,timer,last,closed=false,queue=Promise.resolve()
   async function media(){
     if(!files){
@@ -441,7 +438,9 @@ export function createService(profile,options){
   async function run(name,p,signal,app,interactive){
     check(!closed&&!signal?.aborted,'CLOSED')
     if(name==='achoo_card')check(interactive,'INVALID_INPUT')
-    if(['achoo_order','achoo_image','achoo_clone'].includes(name)&&p.intent==='uncertain'){
+    if(!['achoo_card','auto','follow'].includes(name))check(accepts(name,p),'INVALID_INPUT')
+    if(['achoo_order','achoo_image','achoo_clone'].includes(name)&&(p.intent==='uncertain'||p.uncertain)||
+      name==='achoo_batch'&&p.items.some(i=>i.intent==='uncertain')){
       const text='请先确认是否要制作。尚未提交制作。'
       const value={status:'clarify',nextStep:text}
       return interactive?{value,card:{kind:'notice',title:'需要确认',text,actions:[]}}:value
@@ -470,26 +469,25 @@ export function createService(profile,options){
     cards.recheck(click,state)
     if(name==='achoo_setup'||name==='achoo_connect'){
       const pending=(await loadJournal())?.pending(connectionId)??[]
-      return {...setup,connected:true,scopes,expiresAt,pending,chat,nextStep:'介绍功能时先用空参数 achoo_capabilities({}) 查实，按本次 introduction 和 media.notice 说明，刷新工具。只介绍不查账、不制作。明确制作前查余额。'}
+      return {...setup,connected:true,scopes,expiresAt,pending,chat,nextStep:'介绍功能时先用空参数 achoo_capabilities({}) 查实，按本次 introduction 和 media.notice 说明。只介绍不查账、不制作。明确制作前查余额。'}
     }
+    if(['achoo_image','achoo_clone','achoo_media_asset','achoo_asset'].includes(name))generation(state,true)
     if(mediaNames.includes(name)||name==='achoo_capabilities'&&p.media||click?.record?.media)
-      return flow.run({c,state,chat:chat.enabled,media,origin,cards,signal,interactive,name,p,click})
+      return flow.run({c,state,loadJournal,chat:chat.enabled,media,origin,cards,signal,interactive,name,p,click})
     if(name==='achoo_preferences'||click?.key==='settings'){
       const page=click?.action==='dismiss'?
         {kind:'notice',title:'已关闭设置卡',text:'没有更改设置。',value:{dismissed:true}}:
-        await preferences(c,state,chat.enabled,p,click,origin,signal)
+        await preferences(c,state,p,click,origin)
       if(!interactive)return page.value
-      // 主模型只接收状态与等待指令。按钮、文本和降级选项留在组件中，避免宿主再画一张菜单。
-      const response=cards.issue(page,state)
-      if(response.value.chatCard){
-        const {chatCard,settingsId,validUntil,...view}=response.value
-        response.value={...view,nextStep:'个人设置已交给 MCP Apps。等待本人操作，不要复述选项或另发聊天卡。若本人反馈无卡或无法点击，只重查 action=chat，绝不重放保存。'}
-      }
-      return response
+      return cards.issue(page,state)
     }
     if(name==='achoo_capabilities'){
       const value=await capabilities(c)
-      if(p.forProduction)value.selection=await selection(c,chat,signal)
+      if(p.forProduction){
+        check(value.continuous,'UPDATE_REQUIRED')
+        const data=generation(state,true)
+        value.selection={...data,nextStep:'单条指定优先，其次批次，未指定则省略 tier，按当前连接默认质量受理。'}
+      }
       else{
         // 普通询问也刷新媒体目录。媒体与原视频分开核版本，旧服务无此入口时保留视频结果。
         try{
@@ -504,10 +502,13 @@ export function createService(profile,options){
     }
     if(name==='achoo_balance')return balance(c)
     if(name==='achoo_usage')return usage(c,p)
-    if(name==='achoo_asset')return assets(c,p,media,origin,signal)
-    await loadJournal(name==='achoo_order')
-    const execute=orders(c,origin,connectionId,journal,signal,media,saved,last?.connectionId===connectionId?last.version:undefined,chat)
-    if(interactive)return cards.issue(await orderCard(name,p,click,chat.enabled,execute),state)
+    if(name==='achoo_asset'){
+      const cap=await capabilities(c)
+      check(cap.continuous,'UPDATE_REQUIRED')
+      return assets(c,p,media,origin,signal,options.prepareFrame,loadJournal,connectionId)
+    }
+    await loadJournal(name==='achoo_order'||name==='achoo_batch')
+    const execute=orders(c,origin,connectionId,journal,signal,media,saved,last?.connectionId===connectionId?last.version:undefined,state)
     if(name==='follow'||name==='auto'){
       if(Object.keys(p).length)return execute('achoo_status',p)
       const items=[]
@@ -522,14 +523,13 @@ export function createService(profile,options){
       }
       return {items}
     }
-    const result=await execute(name,p)
-    if(name==='achoo_order'&&result.orderId)cards.forget(result.orderId)
-    return result
+    return execute(name,p)
   }
   function call(name,p,signal,app,interactive){
     const result=queue.then(()=>run(name,p,signal,app,interactive)).catch(e=>{
       if(stopped(e.code)){cards.reset();flow.reset()}
-      return interactive?{value:failure(e)}:failure(e)
+      const value={...failure(e),...(p.requestId&&{requestId:p.requestId})}
+      return interactive?{value}:value
     })
     queue=result.then(()=>{})
     return result
