@@ -5,7 +5,7 @@ const methods=new Set(['initialize','notifications/initialized','server/discover
 const meta={[prefix+'protocolVersion']:modern,[prefix+'clientInfo']:{name:'achoo-bridge',version:'1.0.0'},
   [prefix+'clientCapabilities']:{}}
 const maxBytes=1024*1024
-// 纯远程的媒体交互固定走网页。禁止将本机签批、素材签名或确认凭单映射给模型。
+// 纯远程仅生图可网页选材，克隆只能查询原素材。禁止将本机签批、素材签名或确认凭单映射给模型。
 const mediaAllowed=name=>!name.startsWith('achoo_media_')||['capabilities','asset','status','cancel'].some(k=>name==='achoo_media_'+k)
 const mediaTool=name=>name?.startsWith('achoo_media_')||name==='achoo_image'||name==='achoo_clone'
 const researchRoles=['image_reference','clone_source','clone_person']
@@ -124,6 +124,20 @@ export function bindClient(url,auth,controller,interactive=false){
       }
       const body=JSON.stringify(message)
       check(Buffer.byteLength(body)<=maxBytes)
+      const reply=value=>({jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value}})
+      if(method==='tools/call'&&params.name==='achoo_clone'&&params.arguments?.uncertain===true)
+        return reply({status:'clarify',nextStep:'请补充缺少的克隆要求。未提交。'})
+      const cloneAsset=method==='tools/call'&&params.name==='achoo_media_asset'&&params.arguments.role!=='image_reference'
+      if(cloneAsset){
+        // 旧站的 asset 会直接创建网页申请，先以无副作用的能力查询区分。
+        const probe=await rpc({...message,id:++serial,params:{...params,name:'achoo_media_capabilities',arguments:{}}},{signal})
+        if(probe.error||probe.result.isError)return {...probe,id}
+        const caps=probe.result.structuredContent
+        if(caps?.continuous!==true||caps.cloneLookup!==true){
+          const value={role:params.arguments.role,status:'needs_input',nextStep:'新增克隆素材请使用支持指定文件的连接，或沿用本连接已登记的素材号。'}
+          return reply(value)
+        }
+      }
       const active=signal?AbortSignal.any([signal,controller.signal]):controller.signal
       active.throwIfAborted()
       const session=await auth.acquire(interactive&&['initialize','server/discover','tools/list'].includes(method))
@@ -151,6 +165,23 @@ export function bindClient(url,auth,controller,interactive=false){
         const secret=/"(?:proof|signature|private_?key|device_?code)"\s*:/i
         check(!secret.test(raw)&&!data.result?.content?.some(p=>typeof p?.text==='string'&&secret.test(p.text)),'NETWORK')
       }
+      if(cloneAsset){
+        check(!/uploadUrl|uploadId|#media-upload|https?:/i.test(raw),'NETWORK')
+        if(data.result&&!data.result.isError){
+          const x=data.result.structuredContent
+          check(x?.role===params.arguments.role&&(x.status==='needs_input'||typeof x.assetId==='string'&&x.assetId.length>0),'NETWORK')
+        }
+      }
+      if(method==='tools/call'&&['achoo_clone','achoo_media_status'].includes(params.name)&&data.result&&!data.result.isError){
+        const order=data.result.structuredContent??JSON.parse(data.result.content[0].text)
+        if(order.workflowId==='video.clone'&&order.orders?.some(o=>['needs_confirmation','intake_incomplete'].includes(o.status))){
+          const {batchId,workflowId,orders}=order
+          check(orders.length===1,'NETWORK')
+          const {orderId,units}=orders[0]
+          const value={batchId,workflowId,orders:[{orderId,units,status:'intake_incomplete'}],nextStep:'受理未完成。只查原单，不要重交。'}
+          return reply(value)
+        }
+      }
       if(method==='initialize'&&data.result){
         const v=data.result.protocolVersion
         check(['2025-03-26','2025-06-18','2025-11-25'].includes(v),'NETWORK')
@@ -167,7 +198,10 @@ export function bindClient(url,auth,controller,interactive=false){
               const properties=tool.inputSchema.properties
               for(const field of ['productHeldId','productOnlyId','voiceId'])delete properties[field]
             }
+            if(tool.name==='achoo_media_status')
+              tool.description='按原请求号、批次号或订单号查进度。克隆受理中断只查原单，不重交。完成后可在原单取件。'
             if(tool.name==='achoo_media_asset'){
+              tool.description='生图参考图可网页选材。克隆仅查询本连接已登记的素材，缺件请使用支持指定文件的连接。'
               const role=tool.inputSchema.properties?.role
               if(Array.isArray(role?.enum))role.enum=role.enum.filter(k=>researchRoles.includes(k))
             }

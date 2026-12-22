@@ -28,16 +28,16 @@ description: 介绍 Achoo Engine、写 H3 视频分镜与生图提示词。按�
 
 Qwen-Image-2.1 原版 BF16 仅供非商用内部研究评估，禁止商用、带货、客户交付和转作克隆关键帧。先完整展示限制与投诉方式，核实本次目的。用途不明先问，不得改写规避。
 
-**Powered by Viggle Remake · Powered by MiniMax H3**　使用前，先向本人提供[完整许可（含 AUP）](licenses/viggle/LICENSE)和[署名说明](licenses/viggle/NOTICE)。须核实本人已接受条款并符合适用范围，未核实时停止。许可地域不包括欧盟、英国、韩国和美国。禁止侵权、冒充和虚假代言，须保留合成标识。不得用模型及其结果改进 MiniMax H3 及其衍生模型以外的其他 AI 模型。完整限制以随附许可为准。
+**Powered by Viggle Remake · Powered by MiniMax H3**　使用前，先向本人提供[完整许可（含 AUP）](licenses/viggle/LICENSE)和[署名说明](licenses/viggle/NOTICE)。须核实本人已接受条款并符合适用范围，未核实时停止。同版许可已核实且适用范围未变时不重复询问。首次核实缺失时只说明缺少的依据，不能用 Agent 回复代签。许可地域不包括欧盟、英国、韩国和美国。禁止侵权、冒充和虚假代言，须保留合成标识。不得用模型及其结果改进 MiniMax H3 及其衍生模型以外的其他 AI 模型。完整限制以随附许可为准。
 
-**普通素材怎样换人**　仅限非商用内部研究评估。使用有权处理的原片和单一主角照，自有工厂制作关键帧、逐镜核图并合成，保留商品与原声，不换物、不换声、不外发。只有原账号同组素材与说明已单独核准的关键帧才能在原范围复用。不能满足指定方式、核图未通过或供应商拒绝时停止，不改道。
+**普通素材怎样换人**　仅限非商用内部研究评估。使用有权处理的原片和单一主角照，自有工厂制作关键帧、逐镜核图并合成，保留商品与原声，不换物、不换声、不外发。历史关键帧许可只用于核对原单，不用于新制作。不能满足指定方式、核图未通过或供应商拒绝时停止，不改道。
 
 **处理范围与投诉**　本人可在成员后台查阅《Achoo Engine 用户服务及素材授权协议》、适用处理范围和投诉方式。协议未涵盖或依法另需同意而尚未取得的处理不开放。
 
 - 这两类委托和普通 H3 视频分开。讨论、写稿、询价和个人设置都不得当作制作。生图和克隆交稿的 capabilityVersion 用 media.version，勿用普通视频的 version。只查这两项、设置或制作时也可单传 `achoo_capabilities({media:true})`，这时用返回的 version。原单仍用原连接核对，不因组合关闭而另交订单。没有入口、必要能力或权限时停止，不把克隆改成普通视频。只在本人明确要求后连接。尚未连接时只介绍功能及限制，不能声称当前可用。
-- 每件素材用新小写 UUID 调用 `achoo_media_asset({requestId,role,file})`。只填本人指定的 Inbox 文件名，签署后直接登记。无文件名或本人要网页时省略 file，由本人在原网页选材后用原申请号和角色读取结果。只用核实的原素材号。本人明确要求撤回素材授权时才用 `achoo_media_revoke`，等待本人操作。
+- 每件素材用新小写 UUID 调用 `achoo_media_asset({requestId,role,file})`。只填本人指定的 Inbox 文件名，签署后直接登记。只有生图参考图可由本人在网页选材。克隆只用本人指定的 Inbox 文件或本连接有效素材号。未指定文件时只可按原申请号及用途查已经登记的素材，不打开网页，不索取本机路径。缺少原片或人物照时只说缺哪一件。本人明确要求撤回素材授权时才用 `achoo_media_revoke`，等待本人操作。
 - 生图的 `image_reference` 限 0–4 张不同 PNG、JPEG 或 WebP，每件至多 8 MiB。明确要求制作才调用 `achoo_image`，传新 requestId、capabilityVersion、本人 prompt（1–1500 字，可换行）、有序 references 素材号数组、count（1–4）和 aspect。纯文字可省略 references。默认 1:1，也可 3:4、4:3、约 9:16、约 16:9。要求严格比例时先说明竖长图为 928 × 1664、横长图为 1664 × 928，再请本人决定。按子单交付 PNG，每张合格图 1 测试点。
-- 视频克隆用 `achoo_clone`。受理一段 0 秒以上至 60 秒、短边至少 540 像素、至多 200 MiB 的 MP4 或 MOV 原片 clone_source，以及一张 PNG、JPEG 或 WebP 单一主角照 clone_person，至多 20 MiB。只传本账号本次登记的 sourceId、personId 和可选单行 description（至多 200 字），以及新 requestId 和 capabilityVersion。每 10 秒 1 测试点，不足一段按一段，最多 6 点。核对成片遮挡、音画、字幕、商品和标识。
+- 视频克隆用 `achoo_clone`。明确委托且条件齐全直接提交，不再要求确认制作、点数、模型或素材授权。保留原声是默认方式，未填可选说明无需追问。受理一段 0 秒以上至 60 秒、短边至少 540 像素、至多 200 MiB 的 MP4 或 MOV 原片 clone_source，以及一张 PNG、JPEG 或 WebP 单一主角照 clone_person，至多 20 MiB。只传本账号本次登记的 sourceId、personId 和可选单行 description（至多 200 字），以及新 requestId 和 capabilityVersion。每 10 秒 1 测试点，不足一段按一段，最多 6 点。核对成片遮挡、音画、字幕、商品和标识。
 - 查余额和本次能力后只交一次，不套用普通视频档位。单件仅换种子返工才传 parentOrderId，按原件原规格，生图只返工指定一张。用户改稿或换素材属于新作。
 - 用 `achoo_media_status` 按 batchId、orderId 或原 requestId 三选一核对，逐笔报告状态。本人明确撤单才用 `achoo_media_cancel` 加 orderId 与新 requestId。用 `achoo_media_delivery({orderId})` 取指定 completed 子单并核对本地交付。只报告实际结果，断线、回执冲突或超时只查原单。不得重交或换通道。
 

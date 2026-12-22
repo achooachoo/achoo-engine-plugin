@@ -441,6 +441,10 @@ export function createService(profile,options){
     if(!['achoo_card','auto','follow'].includes(name))check(accepts(name,p),'INVALID_INPUT')
     if(['achoo_order','achoo_image','achoo_clone'].includes(name)&&(p.intent==='uncertain'||p.uncertain)||
       name==='achoo_batch'&&p.items.some(i=>i.intent==='uncertain')){
+      if(name==='achoo_clone'){
+        const value={status:'clarify',nextStep:p.intent==='uncertain'?'尚无明确克隆委托，未提交。':'请补充缺少的克隆要求。未提交。'}
+        return interactive?{value}:value
+      }
       const text='请先确认是否要制作。尚未提交制作。'
       const value={status:'clarify',nextStep:text}
       return interactive?{value,card:{kind:'notice',title:'需要确认',text,actions:[]}}:value

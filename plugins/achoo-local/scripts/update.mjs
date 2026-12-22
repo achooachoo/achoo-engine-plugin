@@ -99,7 +99,7 @@ async function check(root,trust,endpoint,latest){
   }catch{return 'rejected'}
 }
 
-async function select({version='2.2.0',root,trust:config}={},load){
+async function select({version='2.2.1',root,trust:config}={},load){
   const bundled={entry:new URL('./runtime.mjs',import.meta.url),version,source:'bundled',status:'disabled'}
   let selected=bundled
   try{

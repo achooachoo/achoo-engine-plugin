@@ -5,7 +5,7 @@ const block=786432,second=1000
 const prices={'1:1':[1328,1328],'3:4':[1104,1472],'4:3':[1472,1104],'9:16':[928,1664],'16:9':[1664,928]}
 const titles={image_reference:'生图参考图',clone_source:'克隆原片、画面与原声',clone_person:'替换人物肖像'}
 const info=k=>research[k]+(k==='clone'?'\n'+terms:'')+'\n'+reporting
-const stages={needs_confirmation:'旧版待确认记录',queued:'已排队',waiting_for_card:'等待显卡',running:'制作中',
+const stages={intake_incomplete:'受理未完成',needs_confirmation:'旧版待确认记录',queued:'已排队',waiting_for_card:'等待显卡',running:'制作中',
   cancelling:'撤单处理中',cancelled:'已撤单',completed:'已交付',failed:'失败',delivery_pending:'交付中',
   needs_reconciliation:'待核实',rejected:'未受理'}
 const int=(x,min=0,max=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=min&&x<=max
@@ -23,7 +23,7 @@ function capabilities(x){
   need(isObject(x)&&digest(x.version)&&isObject(x.features)&&x.maxChunk===block,'MEDIA_UNAVAILABLE')
   const f={}
   for(const k of ['imageText','imageEdit','clonePerson'])if(x.features[k]===true)f[k]=true
-  return {version:x.version,continuous:x.continuous===true,features:x.continuous===true?f:{},maxChunk:block}
+  return {version:x.version,continuous:x.continuous===true,...(x.cloneLookup===true&&{cloneLookup:true}),features:x.continuous===true?f:{},maxChunk:block}
 }
 
 function quote(x,key,history=false){
@@ -63,9 +63,11 @@ function quote(x,key,history=false){
   need(summary===expected,'MEDIA_QUOTE')
   let waiting=0
   for(const item of x.orders){
-    const {orderId,status,units,delivery}=item
+    const {orderId,units,delivery}=item
+    const status=clone&&item.status==='needs_confirmation'?'intake_incomplete':item.status
     need(uuid(orderId)&&!orders.some(o=>o.orderId===orderId)&&typeof status==='string'&&Object.hasOwn(stages,status)&&units===price,'MEDIA_QUOTE')
     const row={orderId,status,units}
+    if(status==='intake_incomplete')need(clone&&!delivery,'MEDIA_QUOTE')
     if(status==='needs_confirmation'){
       waiting+=units
     }
@@ -82,6 +84,7 @@ function quote(x,key,history=false){
   const value={batchId,workflowId,summary,spec,totalUnits,expiresAt,orders}
   const heading=legacy?'旧版原单 · '+expected.replace('Powered by Viggle Remake · MiniMax H3',credits):expected
   const text=[heading,description,...lines,'总计 '+totalUnits+' 测试点。',reporting].join('\n')
+  if(clone&&orders[0].status==='intake_incomplete')return {...value,text,nextStep:'受理未完成。只查原单，不要重交。'}
   return {...value,text,nextStep:legacy||waiting?'旧版报价只查原单，原按钮已失效。':'按原单跟进，不要重发。'}
 }
 function checkJob(p,q,clone){
@@ -146,7 +149,7 @@ export function createMediaFlow(budget){
       if(!cap.continuous)return {...result,notice:'旧服务仅可查询原单。请更新完整插件并重载，核对服务版本。'}
       if(!sections.length)return {...result,notice:'当前未开放新制作。\n'+reporting,nextStep:'可核对原单，不得改用其他方案。'}
       return {...result,notice:['面向全体有效成员，无需另行申请。请以当前连接的权限和可用能力为准。',...sections,reporting].join('\n'),
-        nextStep:'先核本次协议、用途和限制。克隆须提供完整许可及署名。明确委托后直接受理，拒绝不改道。'}
+        nextStep:'先核本次协议、用途和限制。克隆须提供完整许可及署名，已核有效的许可不重复询问。仅用本人指定文件或原素材号。明确委托后直接受理，拒绝不改道。'}
     }
     if(name==='achoo_media_asset'){
       const {role,requestId}=p
@@ -157,14 +160,27 @@ export function createMediaFlow(budget){
         need(x.role===role&&uuid(x.assetId))
         return {requestId,assetId:x.assetId,role}
       }
-      const a=await send({action:'asset',requestId,role})
+      const clone=role!=='image_reference'
+      if(clone&&!p.file){
+        if(caps.cloneLookup&&!p.action){
+          const old=await send({action:'asset',requestId,role})
+          if(old.assetId)return done(old)
+          need(old.role===role&&old.status==='needs_input'&&!old.uploadUrl&&!old.uploadId)
+        }
+        return {requestId,role,status:'needs_input',
+          nextStep:'请指定 Inbox 中的'+titles[role]+'文件名，或使用本连接已登记的素材号。未上传。'}
+      }
+      const checked=clone?(await media()).inspect(p.file,role):undefined
+      const a=await send({action:'asset',requestId,role,...(clone&&{direct:true})})
       if(a.assetId)return done(a)
       need(a.role===role&&typeof a.uploadId==='string'&&/^[A-Za-z0-9_-]{43}$/.test(a.uploadId)&&fresh(a.expiresAt),'UPLOAD_EXPIRED')
-      const uploadUrl=origin+'/portal/#media-upload='+a.uploadId
-      need(a.uploadUrl===uploadUrl)
-      if(!p.file)return {requestId,role,uploadUrl,expiresAt:a.expiresAt,
-        nextStep:titles[role]+'，请本人网页选材。完成后沿用原申请号读取。\n'+info(role==='image_reference'?'image':'clone')}
-      const source=(await media()).inspect(p.file,role)
+      if(!clone){
+        const uploadUrl=origin+'/portal/#media-upload='+a.uploadId
+        need(a.uploadUrl===uploadUrl)
+        if(!p.file)return {requestId,role,uploadUrl,expiresAt:a.expiresAt,
+          nextStep:titles[role]+'，请本人网页选材。完成后沿用原申请号读取。\n'+info('image')}
+      }
+      const source=checked??(await media()).inspect(p.file,role)
       const uploadId=a.uploadId,end=Math.min(expires,Date.parse(a.expiresAt),Date.now()+300000)
       const details=await send({action:'info',uploadId},end)
       if(details.assetId)return done(details)
