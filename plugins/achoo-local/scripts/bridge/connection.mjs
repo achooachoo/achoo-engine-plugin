@@ -1,4 +1,4 @@
-import {mediaConflict,mediaRequest} from './connection-media.mjs'
+import {mediaConflict,mediaRequest,orderStorage,readDirect,uploadDirect} from './connection-media.mjs'
 import {bindClient} from './client.mjs'
 import {check,endpoint,localScope,object,openAuth,readJson,request,safeError} from './oauth.mjs'
 import {openSystemBrowser,windowsProfile} from './system.mjs'
@@ -189,6 +189,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
   check(typeof openBrowser==='function','CONFIG')
   const auth=localAuth({profile,url,openBrowser},signal)
   const bridge=bindClient(url,auth,controller)
+  let lastGrant
 
   // 操作名和目标站点只能来自本模块。失败时不重发，任何错误都不回传服务端正文。
   async function post(action,body,{session,active=signal,withDate=false}={}){
@@ -231,7 +232,7 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
   }
   async function state(options){
     const session=options?.session??await auth.acquire(false)
-    const {connectionId,scopes,expiresAt,preferencesUrl,chat,generation}=await post('state',{},{...options,session})
+    const {connectionId,scopes,expiresAt,preferencesUrl,chat,generation,storage}=await post('state',{},{...options,session})
     check(Array.isArray(scopes)&&scopes.length===permissions.length&&permissions.every(x=>scopes.includes(x)),'PERMISSION')
     check(typeof connectionId==='string'&&/^[0-9a-f]{64}$/.test(connectionId)&&typeof expiresAt==='string'&&
       Number.isFinite(Date.parse(expiresAt))&&new Date(expiresAt).toISOString()===expiresAt,'NETWORK')
@@ -244,26 +245,75 @@ export function createConnection({profile,url='https://engine.achooachoo.ai/agen
       const amount=n=>Number.isSafeInteger(n)&&n>=0
       check(object(generation)&&Object.keys(generation).length===10&&[used,reserved,pending].every(amount)&&
         used+reserved+pending===spent&&typeof signed==='boolean'&&
-        version==='V1.0'&&['balanced','fast','quality'].includes(tier)&&uuid(revision)&&amount(spent)&&
+        (version==='V1.0'||version==='V1.1'&&storage!==undefined)&&['balanced','fast','quality'].includes(tier)&&uuid(revision)&&amount(spent)&&
         (limit===null?remaining===null:amount(limit)&&remaining===Math.max(0,limit-spent)),'NETWORK')
     }
+    // 同一连接一旦声明新协议，缺失的状态不能解释为旧服务。
+    if(lastGrant?.connectionId===connectionId&&lastGrant.storage)check(storage!==undefined,'NETWORK')
+    if(storage!==undefined)check(object(storage)&&['direct','paused'].includes(storage.mode),'NETWORK')
     auth.identify(session,connectionId)
-    return {connectionId,expiresAt,scopes,...(preferencesUrl?{preferencesUrl}:{}),...(chat?{chat}:{}),...(generation&&{generation})}
+    const grant={connectionId,expiresAt,scopes,...(preferencesUrl?{preferencesUrl}:{}),...(chat?{chat}:{}),...(generation&&{generation})}
+    if(storage){
+      const {mode,host,prefix,state,expiresAt}=storage
+      grant.storage={mode,host,prefix,state,expiresAt}
+    }
+    lastGrant={connectionId,expiresAt,storage:!!storage,keyId:session.keyId}
+    return grant
   }
 
-  async function upload({id,name,mime,base64,crop}={}){
+  async function transferContext(binding,options){
+    const active=chatSignal(options)
+    check(!active.aborted,'CLOSED')
+    const session=await auth.acquire(false)
+    // 旧版桥接调用沿用刚核过的旧连接。官方插件传入本次调用的原身份和截止时间。
+    const grant=!binding&&lastGrant&&!lastGrant.storage&&lastGrant.keyId===session.keyId&&
+      Date.parse(lastGrant.expiresAt)>Date.now()?{...lastGrant,storage:undefined}:await state({session,active})
+    let until=Date.parse(grant.expiresAt)
+    if(binding!==undefined){
+      check(binding?.connectionId===grant.connectionId,'AUTH_REQUIRED')
+      check(Number.isSafeInteger(binding.until),'PERMISSION')
+      until=Math.min(binding.until,until)
+    }
+    check(Date.now()<until,'PERMISSION')
+    return {grant,session,active,until,post}
+  }
+  async function upload({id,name,mime,base64,crop}={},binding,options){
     check(uploadId(id)&&typeof name==='string'&&name.length<=180&&!/[<>:"/\\|?*\x00-\x1f]/.test(name)&&
       typeof mime==='string'&&Object.hasOwn(formats,mime)&&formats[mime].test(name))
     const max=mime==='audio/wav'?44+48000*4*15:8*1024*1024
     check(typeof base64==='string'&&base64.length>0&&base64.length<=4*Math.ceil(max/3)&&
       base64.length%4===0&&Buffer.byteLength(base64,'base64')<=max&&Buffer.from(base64,'base64').toString('base64')===base64)
-    const {assetId,role}=await post('upload',{id,name,mime,base64,...(crop&&{crop:JSON.stringify(crop)})})
+    const context=await transferContext(binding,options)
+    if(context.grant.storage){
+      check(context.grant.storage.mode==='direct','MEDIA_UNAVAILABLE')
+      check(context.grant.generation?.signed&&context.grant.generation.version==='V1.1','AGREEMENT_REQUIRED')
+      const info=await post('media',{action:'hz-info',uploadId:id},context)
+      const {role}=info
+      check(info.ok!==false&&role===binding?.role&&(mime==='audio/wav'?role==='audio':['reference','first','last'].includes(role)),'PERMISSION')
+      if(crop)check(['first','last'].includes(role)&&crop.role===role&&digest(crop.sha256)&&
+        exact(crop,['role','sha256','width','height','orientation','rotation','mirrored','aspect','rect'])&&
+        exact(crop.rect,['x','y','width','height'])&&typeof crop.mirrored==='boolean'&&
+        ['9:16','16:9','4:3','1:1','3:4'].includes(crop.aspect)&&
+        [crop.width,crop.height,crop.orientation,crop.rotation,...Object.values(crop.rect)].every(Number.isSafeInteger))
+      return uploadDirect({uploadId:id,role,mime,data:Buffer.from(base64,'base64'),crop:crop&&JSON.stringify(crop)},info,context)
+    }
+    const {assetId,role}=await post('upload',{id,name,mime,base64,...(crop&&{crop:JSON.stringify(crop)})},context)
     check(uuid(assetId)&&(mime==='audio/wav'?role==='audio':['reference','first','last'].includes(role)),'NETWORK')
     return {assetId,role}
   }
-  async function download(orderId){
+  async function download(orderId,binding,options){
     check(uuid(orderId))
-    return post('delivery',{orderId})
+    const context=await transferContext(binding,options)
+    if(context.grant.storage){
+      const storage=await orderStorage(orderId,context)
+      if(storage){
+        const data=await readDirect(orderId,{storage,mime:'video/mp4'},context)
+        return new Response(new ReadableStream({start(controller){controller.enqueue(data);controller.close()}}),
+          {headers:{'content-type':'video/mp4','content-length':String(data.length),
+            'x-achoo-sha256':createHash('sha256').update(data).digest('hex')}})
+      }
+    }
+    return post('delivery',{orderId},context)
   }
   async function openPage(page){
     const prefix=origin+'/portal/#'

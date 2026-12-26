@@ -1,6 +1,6 @@
 import {maxPackage,need} from './update-package.mjs'
 
-export const releaseEndpoint='https://raw.githubusercontent.com/achooachoo/achoo-engine-plugin/main/updates/achoo-local-runtime-2.2.json'
+export const releaseEndpoint='https://raw.githubusercontent.com/achooachoo/achoo-engine-plugin/main/updates/achoo-local-runtime-2.3.json'
 
 export async function download(endpoint,channel){
   // 地址只由固定启动器提供。回环仅供合成测试，不接受其它地址或跳转。

@@ -14,7 +14,7 @@ export const maxPackage=1572864
 export const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
 export function need(ok){if(!ok)throw Error('UPDATE_INVALID')}
 export function patch(version){
-  need(typeof version==='string'&&/^2\.[012]\.(0|[1-9]\d{0,4})$/.test(version))
+  need(typeof version==='string'&&/^2\.[0123]\.(0|[1-9]\d{0,4})$/.test(version))
   return Number(version.slice(4))
 }
 export function directory(dir,priv=false){
@@ -50,12 +50,13 @@ function manifest(version,channel,names,bytesFor){
   const revision=patch(version)
   // 2.0.2 至 2.0.4 锁定 18 件，旧包仍可复核，后续补丁仍走兼容扩展规则。
   if(version.startsWith('2.0.')&&revision>=2&&revision<=4)need(names.length===required.length+2&&names.includes('runtime-cards.mjs')&&names.includes('runtime-preferences.mjs'))
-  const continuous=version.startsWith('2.2.')
+  const direct=version.startsWith('2.3.'),continuous=direct||version.startsWith('2.2.')
+  need(names.includes('bridge/connection-storage.mjs')===direct)
   need(names.includes('framing.mjs')===continuous)
   if(continuous||version.startsWith('2.1.')){
     const media=['runtime-cards.mjs','runtime-preferences.mjs','runtime-media.mjs','bridge/connection-media.mjs']
     need(media.every(name=>names.includes(name)))
-    if(revision===0)need(names.length===required.length+media.length+Number(continuous))
+    if(revision===0)need(names.length===required.length+media.length+Number(continuous)+Number(direct))
   }
   need(['stable','preview'].includes(channel)&&names.length<=32)
   need(required.every(n=>names.includes(n)))
@@ -100,7 +101,9 @@ export function assemble(dir,version,channel){
   const bridge=path.join(dir,'bridge')
   directory(bridge)
   const paths=[...fs.readdirSync(dir),...fs.readdirSync(bridge).map(n=>'bridge/'+n)]
-  return manifest(version,channel,paths.filter(n=>allowed(n)&&(n!=='framing.mjs'||version.startsWith('2.2.'))).sort(),name=>read(path.join(dir,name)))
+  return manifest(version,channel,paths.filter(n=>allowed(n)&&
+    (n!=='framing.mjs'||/^2\.[23]\./.test(version))&&
+    (n!=='bridge/connection-storage.mjs'||version.startsWith('2.3.'))).sort(),name=>read(path.join(dir,name)))
 }
 
 // 外部固定的公钥和频道是信任来源，签名包自身不提供任何凭据。

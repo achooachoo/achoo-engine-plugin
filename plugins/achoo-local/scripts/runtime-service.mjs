@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import {createMediaFlow} from './runtime-media.mjs'
 import {openJournal} from './runtime-orders.mjs'
 import {createHash} from 'node:crypto'
-import {accepts,catalog,digest,isObject,mediaNames,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
+import {retention,accepts,catalog,digest,isObject,mediaNames,outline,runtimeVersion,uuid} from './runtime-tools.mjs'
 import {createCards} from './runtime-cards.mjs'
 import {preferences,generation} from './runtime-preferences.mjs'
 
@@ -140,7 +140,9 @@ async function usage(c,p){
   return {items:items.map(i=>pick(i,['orderId','status','units','at'])),next}
 }
 
-async function assets(c,p,media,origin,signal,prepareFrame,loadJournal,connectionId){
+async function assets(c,p,media,origin,signal,prepareFrame,loadJournal,state){
+  const {connectionId}=state
+  const until=Date.parse(state.expiresAt)
   const {requestId,items=[{role:p.role,...(p.file!==undefined&&{file:p.file})}]}=p
   const prefix=origin+'/portal/#asset='
   const batch=items.map((item,i)=>({
@@ -152,7 +154,8 @@ async function assets(c,p,media,origin,signal,prepareFrame,loadJournal,connectio
   function paused(reason){
     return {status:'paused',reason,requestId,items:batch.map(row=>row.receipt),nextStep:hints.FRAME_PAUSED}
   }
-  async function query({receipt,frame}){
+  async function query(row){
+    const {receipt,frame}=row
     const {role,requestId}=receipt
     const r=await invoke(c,'achoo_asset',{role,requestId})
     check(r.role===role&&r.requestId===requestId)
@@ -166,6 +169,7 @@ async function assets(c,p,media,origin,signal,prepareFrame,loadJournal,connectio
       return
     }
     check(typeof r.uploadUrl==='string'&&r.uploadUrl.startsWith(prefix)&&/^[a-zA-Z0-9_-]{43}$/.test(r.uploadUrl.slice(prefix.length)))
+    row.until=r.expiresAt===undefined?until:Math.min(until,Date.parse(r.expiresAt))
     return r.uploadUrl.slice(prefix.length)
   }
   try{
@@ -221,7 +225,9 @@ async function assets(c,p,media,origin,signal,prepareFrame,loadJournal,connectio
         const {name,mime,base64}=ready[i]
         if(row.receipt.crop)(await loadJournal(true)).recordFrame(connectionId,row.receipt.requestId,row.frame,row.receipt.crop)
         try{
-          const uploaded=await c.upload({id:row.id,name,mime,base64,...(row.receipt.crop&&{crop:row.receipt.crop})})
+          check(Date.now()<row.until,'UPLOAD_EXPIRED')
+          const uploaded=await c.upload({id:row.id,name,mime,base64,...(row.receipt.crop&&{crop:row.receipt.crop})},
+            {role:row.item.role,connectionId,until:row.until},{signal})
           check(uploaded.role===row.item.role&&uuid(uploaded.assetId))
           row.receipt.assetId=uploaded.assetId
         }catch(e){
@@ -250,6 +256,7 @@ function orderView(r,expected){
   }
   if(r.issue)out.issue=pick(r.issue,['code','field','options'])
   if(r.eta)out.eta=pick(r.eta,['min','max'])
+  if(out.status==='completed'&&r.storage!==undefined)out.retention=retention(r.storage)
   if(out.status==='needs_confirmation')out.nextStep='旧版待确认记录仅供查询，原按钮已失效。请勿重交。'
   else if(out.status==='clarify')out.nextStep='请本人补充缺失条件，另行定稿，不能自行重交。'
   else if(['cancelled','failed','rejected'].includes(out.status))out.nextStep='本单已终止。请查本连接用量核对点数。'
@@ -272,11 +279,11 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,state){
     active()
     const id=connectionId+'.'+orderId
     const previous=saved.get(id)
-    if(!force&&previous?.stamp&&previous.stamp===fileStamp(previous.receipt.file))return previous.receipt
+    if(!force&&state.storage===undefined&&previous?.stamp&&previous.stamp===fileStamp(previous.receipt.file))return previous.receipt
     saved.delete(id)
     const writer=await media()
     active()
-    const res=await c.download(orderId)
+    const res=await c.download(orderId,{connectionId,until:Date.parse(state.expiresAt)},{signal})
     if(signal?.aborted){
       await res.body?.cancel()
       active()
@@ -290,6 +297,7 @@ function orders(c,origin,connectionId,journal,signal,media,saved,version,state){
   }
   async function finished(view,force=false){
     if(view.status!=='completed')return view
+    if(view.retention?.available===false)return {...view,nextStep:view.retention.text}
     const {orderId}=view
     try{
       const delivery=await download(orderId,force)
@@ -475,7 +483,10 @@ export function createService(profile,options){
       const pending=(await loadJournal())?.pending(connectionId)??[]
       return {...setup,connected:true,scopes,expiresAt,pending,chat,nextStep:'介绍功能时先用空参数 achoo_capabilities({}) 查实，按本次 introduction 和 media.notice 说明。只介绍不查账、不制作。明确制作前查余额。'}
     }
-    if(['achoo_image','achoo_clone','achoo_media_asset','achoo_asset'].includes(name))generation(state,true)
+    if(['achoo_media_asset','achoo_asset'].includes(name)&&state.storage!==undefined){
+      check(state.generation?.signed===true&&state.generation.version==='V1.1','AGREEMENT_REQUIRED')
+      check(state.storage?.mode==='direct','MEDIA_UNAVAILABLE')
+    }else if(['achoo_image','achoo_clone','achoo_media_asset','achoo_asset'].includes(name))generation(state,true)
     if(mediaNames.includes(name)||name==='achoo_capabilities'&&p.media||click?.record?.media)
       return flow.run({c,state,loadJournal,chat:chat.enabled,media,origin,cards,signal,interactive,name,p,click})
     if(name==='achoo_preferences'||click?.key==='settings'){
@@ -509,7 +520,7 @@ export function createService(profile,options){
     if(name==='achoo_asset'){
       const cap=await capabilities(c)
       check(cap.continuous,'UPDATE_REQUIRED')
-      return assets(c,p,media,origin,signal,options.prepareFrame,loadJournal,connectionId)
+      return assets(c,p,media,origin,signal,options.prepareFrame,loadJournal,state)
     }
     await loadJournal(name==='achoo_order'||name==='achoo_batch')
     const execute=orders(c,origin,connectionId,journal,signal,media,saved,last?.connectionId===connectionId?last.version:undefined,state)

@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {accepts,credits,digest,isObject,mediaCatalog,reporting,research,roles,terms,uuid} from './runtime-tools.mjs'
+import {retention,accepts,credits,digest,isObject,mediaCatalog,reporting,research,roles,terms,uuid} from './runtime-tools.mjs'
 
 const block=786432,second=1000
 const prices={'1:1':[1328,1328],'3:4':[1104,1472],'4:3':[1472,1104],'9:16':[928,1664],'16:9':[1664,928]}
@@ -74,9 +74,11 @@ function quote(x,key,history=false){
     if(delivery&&status==='completed'){
       need(delivery.mime===(clone?'video/mp4':'image/png')&&int(delivery.bytes,1,2**31)&&digest(delivery.sha256),'DELIVERY_INVALID')
       row.delivery={mime:delivery.mime,bytes:delivery.bytes,sha256:delivery.sha256}
+      if(delivery.storage!==undefined||item.storage!==undefined)row.retention=retention(delivery.storage??item.storage)
     }
     orders.push(row)
     lines.push('第 '+orders.length+' 笔 · '+orderId.slice(-8)+' · '+stages[status]+' · '+units+' 点')
+    if(row.retention)lines.push(row.retention.text)
   }
   need(totalUnits===orders.length*price&&(!key.batchId||key.batchId===batchId)&&
     (!key.orderId||orders.some(o=>o.orderId===key.orderId)))
@@ -185,6 +187,18 @@ export function createMediaFlow(budget){
       const details=await send({action:'info',uploadId},end)
       if(details.assetId)return done(details)
       need(details.role===role&&fresh(details.expiresAt)&&int(details.maxBytes,source.bytes),'UPLOAD_EXPIRED')
+      if(state.storage!==undefined||details.storage!==undefined){
+        need(details.storage?.mode==='direct'&&typeof details.upload==='function','MEDIA_UNAVAILABLE')
+        const until=Math.min(end,Date.parse(details.expiresAt))
+        const data=Buffer.alloc(source.bytes)
+        for(let offset=0;offset<source.bytes;offset+=block){
+          need(!signal?.aborted,'CLOSED')
+          need(Date.now()<until,'UPLOAD_EXPIRED')
+          source.part(offset,Math.min(block,source.bytes-offset)).copy(data,offset)
+        }
+        need(createHash('sha256').update(data).digest('hex')===source.sha256,'MEDIA_FORMAT')
+        return done(await details.upload(source.mime,data))
+      }
       const hash=createHash('sha256')
       for(let offset=0;offset<source.bytes;){
         need(Date.now()<end,'UPLOAD_EXPIRED')
@@ -230,10 +244,19 @@ export function createMediaFlow(budget){
     }
     if(name==='achoo_media_delivery'){
       const {orderId}=p
-      const q=quote(await send({action:'status',orderId}),p,true)
+      const raw=await send({action:'status',orderId},expires)
+      const q=quote(raw,p,true)
       const row=q.orders.find(o=>o.orderId===orderId)
       need(row.status==='completed'&&row.delivery,'NOT_DELIVERED')
-      const receipt=await (await media()).saveDelivery(orderId,row.delivery,pieces(send,orderId,row.delivery))
+      if(row.retention?.available===false)return {orderId,units:row.units,status:row.status,nextStep:row.retention.text}
+      const delivery=raw.orders.find(o=>o.orderId===orderId).delivery
+      let body
+      if(delivery.storage!==undefined){
+        need(delivery.storage?.mode==='direct'&&typeof delivery.read==='function','DELIVERY_INVALID')
+        body=[await delivery.read()]
+        need(!signal?.aborted,'CLOSED')
+      }else body=pieces(send,orderId,row.delivery)
+      const receipt=await (await media()).saveDelivery(orderId,row.delivery,body)
       return {orderId,mime:row.delivery.mime,...receipt,notice:info(q.workflowId==='video.clone'?'clone':'image')}
     }
     if(name==='achoo_media_status'||name==='achoo_media_cancel'){

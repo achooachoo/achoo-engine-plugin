@@ -4,8 +4,11 @@ const tiers={balanced:'均衡',fast:'快速',quality:'高质量'}
 const count=n=>Number.isSafeInteger(n)&&n>=0
 export function generation(state,produce=false){
   const x=state.generation
-  if(!isObject(x)||x.version!=='V1.0'||typeof x.signed!=='boolean')throw Error('UPDATE_REQUIRED')
-  if(produce&&!x.signed)throw Error('AGREEMENT_REQUIRED')
+  const storage=state.storage
+  if(!isObject(x)||!(x.version==='V1.0'||x.version==='V1.1'&&isObject(storage))||
+    typeof x.signed!=='boolean'||storage!==undefined&&!['direct','paused'].includes(storage?.mode))throw Error('UPDATE_REQUIRED')
+  if(produce&&(!x.signed||storage&&x.version!=='V1.1'))throw Error('AGREEMENT_REQUIRED')
+  if(produce&&storage?.mode==='paused')throw Error('MEDIA_UNAVAILABLE')
   const {signed,version,tier,limit,spent,remaining,revision}=x
   if(!uuid(revision)||!Object.hasOwn(tiers,tier)||!count(spent)||
     !(limit===null?remaining===null:count(limit)&&count(remaining)&&remaining<=Math.max(0,limit-spent)))
