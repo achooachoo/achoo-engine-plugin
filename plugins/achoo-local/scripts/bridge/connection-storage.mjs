@@ -60,7 +60,8 @@ const parameters=new Set(['x-oss-signature','x-oss-credential','x-oss-security-t
   'x-oss-additional-headers','x-oss-date','x-oss-expires','OSSAccessKeyId','Expires','Signature','security-token',
   'partNumber','uploadId','versionId'])
 async function validateTicket(ticket,base,method,now){
-  let time=now()
+  const time=now()
+  let begin=time
   const {url,expiresAt}=ticket
   check(ticket.method===method&&Number.isSafeInteger(time)&&Number.isSafeInteger(expiresAt)&&
     expiresAt>time)
@@ -78,18 +79,16 @@ async function validateTicket(ticket,base,method,now){
     check(/^[1-9]\d{0,2}$/.test(seconds)&&Number(seconds)<=120&&/^\d{8}T\d{6}Z$/.test(date))
     const start=Date.parse(date.replace(/^(....)(..)(..)T(..)(..)(..)Z$/,'$1-$2-$3T$4:$5:$6Z'))
     check(expiresAt<=start+Number(seconds)*1000)
-    // 本机略慢时等到签发时刻再验一次，绝不提前发请求或延长票据。
-    if(start>time&&start-time<=3000){
-      await new Promise(resolve=>setTimeout(resolve,start-time+10))
-      time=now()
-    }
-    check(start<=time)
+    // 短票刚签出，签发时刻晚于本机只说明本机钟慢，家用电脑一天能慢四五秒。
+    // 慢不到一张票的有效期就照常用，时效由存储端按准确时间把关。
+    check(start-time<=120000)
+    begin=Math.max(time,start)
   }
   if(query.has('Expires')){
     const end=Number(query.get('Expires'))*1000
     check(Number.isSafeInteger(end)&&end>time&&end-time<=120000)
   }
-  check(Number.isSafeInteger(time)&&expiresAt>time&&expiresAt-time<=120000)
+  check(Number.isSafeInteger(time)&&expiresAt>time&&expiresAt-begin<=120000)
   return {url,method,query,headers:headerMap(ticket.headers)}
 }
 
@@ -194,7 +193,12 @@ async function uploadFile(input,call,send,validate){
     try{return inspect(await call({action:'probe',intentId}))}
     catch{return checking()}
   }
-  const result=inspect(initial)
+  let result=inspect(initial)
+  // 上次收件后没核完的，原申请再来时补核一次，不重传。
+  if(result?.state==='checking'){
+    result=await probe()
+    if(!multi)return result??checking()
+  }
   if(result)return result
   let upload
   for(let n=1;n<=blocks.length;n++){
